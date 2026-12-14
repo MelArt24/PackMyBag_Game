@@ -8,12 +8,13 @@ No real money or real trades are involved.
 ## Current status
 
 Android supports registration, sign-in, session restoration, logout and
-account progression. The server also exposes active simulation lookup,
-simulation creation and transaction history using the existing simulator
-model. Android opens Profile when no simulation exists.
+account progression. Profile offers Start game when no game is active.
+The server initializes a separate market for each game and returns the
+active game on sign-in. Transaction history and progression still use
+simulator logic.
 
-The playable loop is pending. Game creation, market simulation, trading,
-portfolio valuation and Next Day are not yet available together. See the
+The playable loop is pending. Daily market changes, trading,
+portfolio valuation and Next Day are still planned. See the
 [Game Design Document](docs/GDD.md) for MVP priorities and open questions.
 
 ## Repository
@@ -22,7 +23,7 @@ portfolio valuation and Next Day are not yet available together. See the
 | --- | --- |
 | [android](android/) | Kotlin and Jetpack Compose client |
 | [backend](backend/) | Ktor REST server with JDBC |
-| [database](database/) | PostgreSQL scripts for the existing simulator |
+| [database](database/) | PostgreSQL schema and seed data for the game |
 | [docs](docs/) | Design and implementation notes |
 
 ## Development

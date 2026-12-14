@@ -9,10 +9,7 @@ import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.post
-import io.ktor.client.request.setBody
-import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
-import io.ktor.http.contentType
 import io.ktor.server.config.MapApplicationConfig
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
@@ -74,15 +71,15 @@ class SimulationDatabaseTest {
             INSERT INTO achievements (code, name, description, icon_key)
             VALUES ('test', 'Test', 'Test', 'test');
             INSERT INTO user_achievements (user_id, achievement_id)
-            SELECT '$owner', id FROM achievements;
+            SELECT '$owner', id FROM achievements WHERE code = 'test';
         """.trimIndent())
 
         val repository = SimulationRepository(pool)
         val service = SimulationService(repository)
         assertNull(repository.findActive(owner))
         pool.execute("""
-            INSERT INTO simulation_runs (user_id, initial_cash_usd, cash_balance_usd, ended_at, final_value_usd)
-            VALUES ('$owner', 500, 250, now(), 400);
+            INSERT INTO simulation_runs (user_id, status, seed, market_trend, market_trend_rate, market_trend_days_left, ended_at, final_value_usd, completion_xp)
+            VALUES ('$owner', 'LOST', 1, 'BULL', 0.01, 5, now(), 40, 0);
         """.trimIndent())
         assertNull(repository.findActive(owner))
 
@@ -93,10 +90,11 @@ class SimulationDatabaseTest {
         val progress = pool.read(progressSql)
         val achievement = pool.read(achievementSql)
 
-        val amounts = listOf(BigDecimal("100.00"), BigDecimal("20000.00"), BigDecimal("1000.25"))
+        assertFailsWith<IllegalStateException> { repository.create(owner) { 1L } }
+        assertNull(repository.findActive(owner))
+        pool.execute(Files.readString(Path.of("../database/packmybag_seed.sql")))
         val tokens = AccessTokens(testSigningConfig())
         val token = tokens.issue(owner, UUID.randomUUID(), Instant.now())
-        var winningAmount: BigDecimal? = null
         testApplication {
             environment { config = MapApplicationConfig() }
             application {
@@ -108,33 +106,37 @@ class SimulationDatabaseTest {
             startApplication()
             val outcomes = coroutineScope {
                 val start = CompletableDeferred<Unit>()
-                val requests = amounts.map { amount ->
+                val requests = List(3) {
                     async {
                         start.await()
-                        val response = client.post("/simulations") {
-                            bearerAuth(token)
-                            contentType(ContentType.Application.Json)
-                            setBody("""{"initialCashUsd":"$amount"}""")
-                        }
-                        amount to response.status
+                        client.post("/games") { bearerAuth(token) }.status
                     }
                 }
                 start.complete(Unit)
                 requests.awaitAll()
             }
-            winningAmount = outcomes.single { (_, status) -> status == HttpStatusCode.Created }.first
-            assertEquals(amounts.size - 1, outcomes.count { (_, status) -> status == HttpStatusCode.Conflict })
+            assertEquals(1, outcomes.count { it == HttpStatusCode.Created })
+            assertEquals(2, outcomes.count { it == HttpStatusCode.Conflict })
         }
         val active = assertNotNull(repository.findActive(owner))
-        assertEquals(winningAmount, active.initialCashUsd)
-        assertEquals(winningAmount, active.cashBalanceUsd)
+        assertEquals(BigDecimal("10000.00"), active.initialCashUsd)
+        assertEquals(active.initialCashUsd, active.cashBalanceUsd)
+        assertEquals(1, active.currentDay)
+        assertEquals("20", pool.read("""
+            SELECT count(*) FROM game_asset_states s
+            JOIN assets a ON a.id = s.asset_id
+            JOIN game_price_history h USING (simulation_id, asset_id)
+            WHERE s.simulation_id = '${active.id}' AND s.price_usd = a.base_price_usd
+              AND h.game_day = 0 AND h.price_usd = s.price_usd AND s.status = 'ACTIVE'
+              AND s.trend_days_left BETWEEN 3 AND 7 AND abs(s.trend_rate) <= 0.02
+        """.trimIndent()))
         assertEquals("1", pool.read("SELECT count(*) FROM simulation_runs WHERE ended_at IS NULL AND user_id = '$owner'"))
         assertEquals(null, pool.read("SELECT final_value_usd FROM simulation_runs WHERE id = '${active.id}'"))
-        assertNull(repository.create(owner, BigDecimal("123.45")))
+        assertNull(repository.create(owner) { 2L })
         assertEquals(active, repository.findActive(owner))
 
         assertNull(repository.findActive(other))
-        val otherActive = assertNotNull(repository.create(other, BigDecimal("321.00")))
+        val otherActive = assertNotNull(repository.create(other) { 2L })
         assertEquals(otherActive, repository.findActive(other))
         pool.execute("UPDATE simulation_runs SET cash_balance_usd = 0 WHERE id = '${active.id}'")
         assertEquals(active.copy(cashBalanceUsd = BigDecimal("0.00")), repository.findActive(owner))
@@ -143,7 +145,7 @@ class SimulationDatabaseTest {
         assertEquals(achievement, pool.read(achievementSql))
 
         val failure = assertFailsWith<SQLException> {
-            repository.create(UUID.randomUUID(), BigDecimal("100.00"))
+            repository.create(UUID.randomUUID()) { 2L }
         }
         assertEquals("23503", failure.sqlState)
     }

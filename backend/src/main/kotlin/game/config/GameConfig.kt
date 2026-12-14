@@ -4,6 +4,7 @@ import java.math.BigDecimal
 
 // Rates and probabilities are fractions. Rounding policy is still open.
 object GameConfig {
+    const val ASSET_COUNT = 20
     const val DURATION_DAYS = 60
     const val USD_SCALE = 2
     const val QUANTITY_SCALE = 6

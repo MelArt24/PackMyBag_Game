@@ -45,6 +45,7 @@ documented absence response opens Profile. A failed lookup offers retry.
 The activity-scoped simulation ViewModel survives configuration changes
 and clears its state when the session ends.
 
-The server accepts a starting amount, but the current Android setup flow
-has no balance picker or game creation screen. Game creation is planned.
-See [Simulation initialization](api.md#5-simulation-initialization).
+When no game is active, Profile offers Start game. Android sends a bodyless
+POST and disables repeat submissions while waiting. A conflict or uncertain
+result triggers another lookup before a retry.
+See [Game lifecycle](api.md#5-game-lifecycle).

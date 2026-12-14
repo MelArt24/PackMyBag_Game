@@ -50,7 +50,6 @@ class MainActivity : ComponentActivity() {
                 SimulationViewModel(
                     authRepository.authenticatedSessionId,
                     SimulationRepositoryImpl(dependencies.api.http, authRepository),
-                    onCreated = { progressionViewModel.refresh(it, afterMutation = true) },
                 )
             }
         }

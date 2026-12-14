@@ -54,7 +54,7 @@ class TradingIntegrationTest {
     )
     private val active = Simulation(
         "152e8132-222a-47ce-af29-a964a52ea791", BigDecimal("1000.00"), BigDecimal("1000.00"),
-        "2026-12-04T14:00:00Z",
+        1,
     )
     private val simulationBackend = FakeSimulationRepository(active)
     private val simulation = SimulationViewModel(session, simulationBackend, scope)
@@ -259,7 +259,7 @@ class TradingIntegrationTest {
             return next()
         }
 
-        override suspend fun create(sessionId: String, amount: BigDecimal): Simulation =
+        override suspend fun create(sessionId: String): Simulation =
             error("Unexpected simulation creation")
     }
 }

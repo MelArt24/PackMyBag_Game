@@ -131,7 +131,7 @@
     <string name="auth_session_expired">Your session has expired. Sign in again.</string>
     <string name="auth_storage_error">Could not access secure session storage.</string>
     <string name="auth_configuration_error">The server address is missing or invalid.</string>
-    <string name="simulation_amount_help">Enter 100 to 20,000 USD with up to two decimal places.</string>
+    <string name="start_game">Start game</string>
     <string name="simulation_connection_error">Could not connect to the server. Check your connection and try again.</string>
     <string name="simulation_service_error">Could not load or create your simulation. Try again.</string>
     <string name="simulation_conflict_error">The server reported an existing simulation, but none was found. Try again.</string>

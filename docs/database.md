@@ -102,7 +102,7 @@ ensure completeness, authorize actions and serialize state changes.
 
 1. **Start game.** In one transaction create an ACTIVE Day 1 run with
    $10,000 cash, fresh seed and initialized trends. Populate every market
-   entry and Day 0 price from the catalog. Evaluate initial achievements.
+   entry and Day 0 price from the catalog. Achievement evaluation is deferred.
    Handle competing starts using the active-run unique index.
 2. **Lock and replay.** Begin a transaction and select the requested
    simulation_runs row by ID and authenticated owner FOR UPDATE. Use this
@@ -149,12 +149,11 @@ ensure completeness, authorize actions and serialize state changes.
 
 ## Integration gaps and open decisions
 
-Simulation creation still accepts variable capital, omits the seed and
-trends and targets the old partial index predicate. Catalog queries use
-removed instrument metadata. Trading inserts omit game_day and realized
+Game creation requires the seeded catalog of 20 assets.
+Legacy catalog queries use removed instrument metadata. Trading inserts omit game_day and realized
 P&L. Portfolio history uses calendar dates and valuation status.
 Transaction history needs game-day ordering and fields. The backend
-still needs run initialization, market resolution, startup processing,
+still needs market resolution, startup processing,
 report replay and game-specific progression.
 
 The existing SQL gross check uses PostgreSQL numeric rounding. Align

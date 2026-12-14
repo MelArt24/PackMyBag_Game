@@ -4,7 +4,6 @@ import com.am24.packmybag.domain.Simulation
 import com.am24.packmybag.domain.SimulationException
 import com.am24.packmybag.domain.SimulationProblem
 import com.am24.packmybag.domain.SimulationRepository
-import com.am24.packmybag.domain.parseInitialBalance
 import com.am24.packmybag.presentation.simulation.SimulationStatus
 import com.am24.packmybag.presentation.simulation.SimulationViewModel
 import java.math.BigDecimal
@@ -26,29 +25,18 @@ class SimulationViewModelTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
     private val session = MutableStateFlow<String?>(null)
     private val repository = FakeRepository()
-    private val progressionRefreshes = mutableListOf<String>()
-    private val model = SimulationViewModel(session, repository, scope, onCreated = { progressionRefreshes += it })
+    private val model = SimulationViewModel(session, repository, scope)
     private val status get() = model.state.value?.status
     private val active = Simulation(
         "550e8400-e29b-41d4-a716-446655440001",
         BigDecimal("100.00"),
         BigDecimal("0.00"),
-        "2026-12-03T08:00:00Z",
+        1,
     )
 
     @After
     fun tearDown() {
         scope.cancel()
-    }
-
-    @Test
-    fun validatesRangeAndPrecisionWithoutRounding() {
-        for (input in listOf("100", "100.0", "100.01", "20000.00")) {
-            assertEquals(BigDecimal(input), parseInitialBalance(input))
-        }
-        for (input in listOf("", "99.99", "20000.01", "100.000", "1e2", "+100", " 100", "100.", "100,50")) {
-            assertNull(input, parseInitialBalance(input))
-        }
     }
 
     @Test
@@ -60,37 +48,30 @@ class SimulationViewModelTest {
         assertNull(model.state.value)
         repository.lookup = { null }
         session.value = "second"
-        assertEquals(SimulationStatus.ChooseAmount(), status)
+        assertEquals(SimulationStatus.ReadyToStart(), status)
     }
 
     @Test
     fun successfulCreationAcceptsOneSubmissionWhilePending() {
         session.value = "first"
-        assertEquals(SimulationStatus.ChooseAmount(), status)
-        model.create("first", "100.001")
-        assertEquals(
-            SimulationStatus.ChooseAmount(problem = SimulationProblem.InvalidAmount),
-            status,
-        )
+        assertEquals(SimulationStatus.ReadyToStart(), status)
         val result = CompletableDeferred<Simulation>()
         repository.post = { result.await() }
-        model.create("first", "100.25")
-        model.create("first", "500")
-        assertEquals(SimulationStatus.ChooseAmount(submitting = true), status)
-        assertEquals(listOf(BigDecimal("100.25")), repository.amounts)
-        assertEquals(emptyList<String>(), progressionRefreshes)
+        model.create("first")
+        model.create("first")
+        assertEquals(SimulationStatus.ReadyToStart(submitting = true), status)
+        assertEquals(listOf("first"), repository.creations)
         result.complete(active)
         assertEquals(SimulationStatus.Active(active), status)
-        assertEquals(listOf("first"), progressionRefreshes)
     }
 
     @Test
     fun lookupFailuresRequireRetryBeforeSelection() {
         repository.lookup = { throw SimulationException(SimulationProblem.Connection) }
         session.value = "first"
-        model.create("first", "100")
+        model.create("first")
         assertEquals(SimulationStatus.Failed(SimulationProblem.Connection), status)
-        assertEquals(emptyList<BigDecimal>(), repository.amounts)
+        assertEquals(emptyList<String>(), repository.creations)
 
         repository.lookup = { throw SimulationException(SimulationProblem.Service) }
         model.retry("first")
@@ -98,7 +79,7 @@ class SimulationViewModelTest {
 
         repository.lookup = { null }
         model.retry("first")
-        assertEquals(SimulationStatus.ChooseAmount(), status)
+        assertEquals(SimulationStatus.ReadyToStart(), status)
     }
 
     @Test
@@ -106,7 +87,7 @@ class SimulationViewModelTest {
         session.value = "first"
         repository.post = { throw SimulationException(SimulationProblem.Conflict) }
         repository.lookup = { active }
-        model.create("first", "100")
+        model.create("first")
         assertEquals(listOf("first", "first"), repository.lookups)
         assertEquals(SimulationStatus.Active(active), status)
     }
@@ -116,14 +97,14 @@ class SimulationViewModelTest {
         session.value = "first"
         repository.post = { throw SimulationException(SimulationProblem.Connection) }
         repository.lookup = { throw SimulationException(SimulationProblem.Service) }
-        model.create("first", "100")
+        model.create("first")
         assertEquals(SimulationStatus.Failed(SimulationProblem.Service), status)
-        model.create("first", "100")
-        assertEquals(1, repository.amounts.size)
+        model.create("first")
+        assertEquals(1, repository.creations.size)
 
         repository.lookup = { null }
         model.retry("first")
-        assertEquals(SimulationStatus.ChooseAmount(), status)
+        assertEquals(SimulationStatus.ReadyToStart(), status)
     }
 
     @Test
@@ -138,26 +119,26 @@ class SimulationViewModelTest {
         assertNull(model.state.value)
         session.value = "second"
         lateResult.resume(active)
-        model.create("first", "100")
+        model.create("first")
         assertEquals("second", model.state.value?.sessionId)
-        assertEquals(SimulationStatus.ChooseAmount(), status)
-        assertEquals(emptyList<BigDecimal>(), repository.amounts)
+        assertEquals(SimulationStatus.ReadyToStart(), status)
+        assertEquals(emptyList<String>(), repository.creations)
     }
 
     private class FakeRepository : SimulationRepository {
         val lookups = mutableListOf<String>()
-        val amounts = mutableListOf<BigDecimal>()
+        val creations = mutableListOf<String>()
         var lookup: suspend (String) -> Simulation? = { null }
-        var post: suspend (BigDecimal) -> Simulation = { error("Unexpected creation request") }
+        var post: suspend () -> Simulation = { error("Unexpected creation request") }
 
         override suspend fun getActive(sessionId: String): Simulation? {
             lookups += sessionId
             return lookup(sessionId)
         }
 
-        override suspend fun create(sessionId: String, amount: BigDecimal): Simulation {
-            amounts += amount
-            return post(amount)
+        override suspend fun create(sessionId: String): Simulation {
+            creations += sessionId
+            return post()
         }
     }
 }

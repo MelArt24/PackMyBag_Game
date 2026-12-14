@@ -1,5 +1,8 @@
 package com.am24.packmybag.navigation
 
+import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
@@ -111,8 +114,10 @@ private fun SimulationGate(
                 ) {
                     DollarLoadingIndicator()
                 }
-                is SimulationStatus.ChooseAmount -> SimulationSetupNavigation(
+                is SimulationStatus.ReadyToStart -> SimulationSetupNavigation(
                     navController = setupNavigation,
+                    setup = status,
+                    onStart = { simulation.create(current.sessionId) },
                     state = progressionState.takeIf { it.sessionId == current.sessionId } ?: ProgressionUiState(),
                     authState = authState,
                     onSignOut = onSignOut,
@@ -148,7 +153,7 @@ private fun SimulationGate(
             val id = sessionId
             if (id != null && progressionState.sessionId == id) {
                 val openMilestones: (() -> Unit)? =
-                    if (entry != null && (current?.status is SimulationStatus.Active || current?.status is SimulationStatus.ChooseAmount)) {
+                    if (entry != null && (current?.status is SimulationStatus.Active || current?.status is SimulationStatus.ReadyToStart)) {
                         { navController.navigate(Milestones) { launchSingleTop = true } }
                     } else null
                 AchievementNotificationHost(
@@ -165,6 +170,8 @@ private fun SimulationGate(
 
 @Composable
 private fun SimulationSetupNavigation(
+    setup: SimulationStatus.ReadyToStart,
+    onStart: () -> Unit,
     navController: NavHostController,
     state: ProgressionUiState,
     authState: AuthUiState,
@@ -175,7 +182,17 @@ private fun SimulationSetupNavigation(
     val auth by rememberUpdatedState(authState)
     val signOut by rememberUpdatedState(onSignOut)
     val refresh by rememberUpdatedState(onRefresh)
-    Scaffold { padding ->
+    val entry by navController.currentBackStackEntryAsState()
+    Scaffold(bottomBar = {
+        if (entry?.destination?.hasRoute<Profile>() == true) {
+            Column(Modifier.fillMaxWidth().navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+                setup.problem?.let { Text(simulationProblemText(it)) }
+                Button(onClick = onStart, enabled = !setup.submitting) {
+                    Text(stringResource(R.string.start_game))
+                }
+            }
+        }
+    }) { padding ->
         NavHost(navController, startDestination = Profile, modifier = Modifier.padding(padding)) {
             composable<Profile> {
                 LaunchedEffect(Unit) {

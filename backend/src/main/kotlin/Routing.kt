@@ -42,7 +42,7 @@ fun Application.configureRouting() {
     val refreshService = RefreshService(RefreshRepository(pool), accessTokens)
     val logoutService = LogoutService(LogoutRepository(pool))
     val achievements = AchievementEngine(ProgressionRepository(pool))
-    val simulationService = SimulationService(SimulationRepository(pool), achievements::simulationCreated)
+    val simulationService = SimulationService(SimulationRepository(pool))
     val transactionHistory = TransactionHistoryRepository(pool)
 
     configureRoutes(loginService::login, refreshService::refresh, registrationService::register, logoutService::logout)

@@ -8,7 +8,7 @@ HTTP requests and session storage. Ktor routes authenticate requests and
 delegate work to services and repositories backed by PostgreSQL over JDBC.
 
 [Routing.kt](../backend/src/main/kotlin/Routing.kt) registers authentication,
-simulation lookup and creation, transaction history, profile and achievements.
+active game lookup and creation, transaction history, profile and achievements.
 Trading and portfolio handlers remain in the source tree but are not registered.
 See the [API reference](api.md) for availability and adaptation notes.
 
@@ -29,6 +29,24 @@ valid until expiry. Keep credentials and raw tokens out of source and logs.
 Android keeps the access token in memory and encrypts the refresh token
 with an Android Keystore key. See [Android authentication](android-auth.md)
 for recovery and navigation.
+
+### Game lifecycle
+
+[Game routes](api.md#5-game-lifecycle) use the JWT subject as the owner.
+SimulationService supplies a SecureRandom seed generator and moves JDBC
+work to the IO dispatcher. SimulationRepository draws a fresh 64-bit seed
+inside the transaction. MarketInitializer uses a per-run SplittableRandom
+stream, sampling the global direction with Day 1 difficulty weights, then
+the global rate and duration. Company draws follow ticker order under the
+PostgreSQL C collation so catalog UUIDs and insertion order do not affect
+the result. Rates use integer steps at the configured decimal scale.
+
+The run insert targets the unique ACTIVE index. A conflict returns no row
+and skips asset initialization. The winning transaction batches states at
+base prices and copies them to Day 0 history. An unexpected asset count
+or write failure rolls back the entire game. The public DTO derives
+difficulty from the stored day and uses configured duration and target.
+Neither route writes account progress or changes archived games.
 
 ## Planned game architecture
 

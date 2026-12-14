@@ -23,8 +23,8 @@ use the simulator model.
 | POST | [`/auth/login`](#42-login) | Credentials in body | Implemented |
 | POST | [`/auth/refresh`](#43-refresh-token) | Refresh token in body | Implemented |
 | POST | [`/auth/logout`](#44-logout) | Bearer access token | Implemented |
-| GET | [`/simulations/active`](#52-get-active-simulation) | Bearer access token | Implemented, needs adaptation |
-| POST | [`/simulations`](#53-create-simulation) | Bearer access token | Implemented, needs adaptation |
+| GET | [`/games/active`](#52-get-active-game) | Bearer access token | Implemented |
+| POST | [`/games`](#53-create-game) | Bearer access token | Implemented |
 | GET | [`/transactions`](#132-list-transactions) | Bearer access token | Implemented, needs adaptation |
 | GET | [`/profile`](#151-get-profile) | Bearer access token | Implemented, needs adaptation |
 | GET | [`/achievements`](#152-list-achievements) | Bearer access token | Implemented, needs adaptation |
@@ -33,8 +33,8 @@ use the simulator model.
 
 ### Game data integration
 
-Simulation creation accepts a starting balance. The game requires a fixed
-start and run lifecycle. Transaction history uses execution timestamps and
+Game creation uses fixed capital and initializes a separate market.
+Transaction history uses execution timestamps and
 needs game days. Profile and achievements still reflect simulator progression.
 The [GDD](GDD.md) defines the intended behavior.
 
@@ -218,105 +218,59 @@ refresh response for that session. An older access token without `sid`
 can still be used on other protected routes until it expires. Refresh with
 a valid refresh token to obtain an access token with `sid` before logout.
 
-## 5. Simulation Initialization
+## 5. Game lifecycle
 
-Both endpoints require a valid Bearer access token. The server derives the
-owner from the validated JWT `sub` claim, never from a client-supplied user ID.
-An active simulation is a row in `simulation_runs` with `ended_at IS NULL`,
-regardless of its cash balance.
+Both routes take the owner from the access token and require no request
+body. Missing, expired or invalid credentials return 401 with a Bearer
+challenge. Successful responses and the 404 lookup use `Cache-Control: no-store`.
 
-### 5.1 SimulationResponse
-
-```json
-{
-  "id": "550e8400-e29b-41d4-a716-446655440001",
-  "initialCashUsd": "1000.00",
-  "cashBalanceUsd": "1000.00",
-  "startedAt": "2026-12-03T08:00:00Z"
-}
-```
-
-| Field | Type | Description |
-|---|---|---|
-| `id` | String (UUID) | Simulation identifier |
-| `initialCashUsd` | String (decimal) | Original starting balance in USD |
-| `cashBalanceUsd` | String (decimal) | Current available cash in USD |
-| `startedAt` | String (ISO 8601 UTC) | Creation timestamp |
-
-Money is represented as decimal strings with exactly two fractional digits
-in responses. Use exact decimal arithmetic (BigDecimal), not floating point.
-
-### 5.2 Get Active Simulation
-
-`GET /simulations/active`
-
-No request body. Returns only the authenticated user's active simulation.
-
-| Status | Response body |
-|---|---|
-| 200 | [SimulationResponse](#51-simulationresponse) |
-| 404 | `{"error":"Active simulation not found"}` |
-| 401 | Bearer challenge for missing or invalid access token |
-| 500 | Plain text; see [Error Handling](#7-error-handling) |
-
-An active simulation with zero cash still returns 200. Archived simulations
-are not returned. Successful responses and the simulation-not-found
-response use `Cache-Control: no-store`.
-
-### 5.3 Create Simulation
-
-`POST /simulations`
-
-Request (`Content-Type: application/json`):
+### 5.1 Game response
 
 ```json
 {
-  "initialCashUsd": "1000.00"
+  "id": "550e8400-e29b-41d4-a716-446655440000",
+  "status": "ACTIVE",
+  "currentDay": 1,
+  "maxDays": 60,
+  "difficulty": "BEGINNER",
+  "initialCashUsd": "10000.00",
+  "cashBalanceUsd": "10000.00",
+  "targetEquityUsd": "20000.00",
+  "marketTrend": "BULL"
 }
 ```
 
-The required string must match `[0-9]+(\.[0-9]{1,2})?` in full and represent
-a value between 100 and 20000 USD inclusive. Reject whitespace, signs,
-exponents, more than two fractional digits, and out-of-range values;
-do not round invalid input.
+Day fields are integers. USD values are decimal strings with two fractional
+digits. Difficulty follows the current day (`BEGINNER`, `INVESTOR`, `TRADER`,
+`EXPERT`, `SURVIVOR`). The public trend is `BULL`, `SIDEWAYS` or `BEAR`.
+The seed, company trends, rates and durations are private.
 
-After authentication and validation, create a simulation atomically with
-the authenticated user's ID, both cash fields equal to the selected amount,
-a server-generated ID and creation timestamp, and NULL end time and final
-value. Existing runs and their financial history remain unchanged.
-After creation, the service evaluates progression separately. A failed
-achievement check does not undo creation.
+### 5.2 Get active game
 
-Enforce the one-active-simulation invariant using the existing partial
-unique index `ux_sim_one_active_per_user`. Concurrent or repeated valid
-creation requests while an active simulation exists must not create a
-second run or change its balance. Map only the active-simulation uniqueness
-conflict to 409; unexpected database failures remain server errors.
-Archived runs alone do not prevent creation.
+`GET /games/active`
 
-| Status | Response body |
+| Status | Response |
 |---|---|
-| 201 | [SimulationResponse](#51-simulationresponse) |
-| 400 | `{"error":"Invalid simulation JSON"}` for malformed or missing/wrong-type required fields |
-| 400 | `{"error":"Invalid field","field":"initialCashUsd"}` for invalid amount strings |
-| 401 | Bearer challenge for missing or invalid access token |
-| 409 | `{"error":"Active simulation already exists"}` |
-| 415 | No application-defined JSON body |
-| 500 | Plain text; see [Error Handling](#7-error-handling) |
+| 200 | [Game response](#51-game-response), including when cash is zero |
+| 401 | Bearer challenge |
+| 404 | `{"error":"Active game not found"}` |
 
-Successful creation responses use `Cache-Control: no-store`.
+Only the caller's ACTIVE game is visible. Archived games are excluded.
 
-### 5.4 Client Initialization Flow
+### 5.3 Create game
 
-- After login or successful session restoration, request the active
-  simulation. On 200, open the authenticated home flow; on the documented
-  404 response, open the account profile. Game creation UI is pending.
-- For clients submitting a creation request, 201 returns the new simulation.
-  After 409 or an uncertain outcome, check the active simulation before retrying.
-- Treat authentication failures through the existing authentication flow.
-  Transport failures, unexpected responses and server errors must not
-  be interpreted as absence of a simulation.
-- Creation never archives or replaces an active run.
+`POST /games`
+
+| Status | Response |
+|---|---|
+| 201 | [Game response](#51-game-response) after commit |
+| 401 | Bearer challenge |
+| 409 | `{"error":"Active game already exists"}` |
+
+The server sets starting capital and initializes a new independent market.
+A competing or repeated request cannot overwrite the active game. After
+409 or an uncertain outcome, retrieve the active game before retrying.
+Only the documented 404 confirms absence. Neither route evaluates achievements.
 
 ## 7. Error Handling
 
@@ -327,7 +281,7 @@ The current API does not use a universal error envelope.
 - Login and refresh credential failures and duplicate email errors return
   JSON with an `error` string. Logout authentication failures return a
   Bearer challenge.
-- Simulation absence and active-run conflicts return JSON with
+- Game absence and active-run conflicts return JSON with
   an `error` string; authentication failures use a Bearer challenge.
 - 415 and 429 do not define a JSON error model; clients must handle the
   HTTP status without relying on a body.

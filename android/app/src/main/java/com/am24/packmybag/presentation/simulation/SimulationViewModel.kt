@@ -6,7 +6,6 @@ import com.am24.packmybag.domain.Simulation
 import com.am24.packmybag.domain.SimulationException
 import com.am24.packmybag.domain.SimulationProblem
 import com.am24.packmybag.domain.SimulationRepository
-import com.am24.packmybag.domain.parseInitialBalance
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,7 +19,7 @@ internal sealed interface SimulationStatus {
 
     data object Loading : SimulationStatus
 
-    data class ChooseAmount(
+    data class ReadyToStart(
         val submitting: Boolean = false,
         val problem: SimulationProblem? = null,
     ) : SimulationStatus
@@ -39,7 +38,6 @@ internal class SimulationViewModel(
     val session: StateFlow<String?>,
     private val repository: SimulationRepository,
     scope: CoroutineScope? = null,
-    private val onCreated: (String) -> Unit = {},
 ) : ViewModel() {
     private val workScope = scope ?: viewModelScope
 
@@ -86,34 +84,24 @@ internal class SimulationViewModel(
         return true
     }
 
-    fun create(sessionId: String, input: String) {
+    fun create(sessionId: String) {
         val current = _state.value ?: return
-        val selection = current.status as? SimulationStatus.ChooseAmount ?: return
+        val selection = current.status as? SimulationStatus.ReadyToStart ?: return
         if (current.sessionId != sessionId || session.value != sessionId || selection.submitting) return
 
-        val amount = parseInitialBalance(input)
-        if (amount == null) {
-            publish(sessionId, SimulationStatus.ChooseAmount(problem = SimulationProblem.InvalidAmount))
-            return
-        }
-        publish(sessionId, SimulationStatus.ChooseAmount(submitting = true))
+        publish(sessionId, SimulationStatus.ReadyToStart(submitting = true))
         request = workScope.launch {
             try {
                 publish(
                     sessionId,
                     SimulationStatus.Active(
-                        repository.create(sessionId, amount)
+                        repository.create(sessionId)
                     )
                 )
-                if (session.value == sessionId) onCreated(sessionId)
             } catch (failure: SimulationException) {
                 if (session.value != sessionId) return@launch
-                if (failure.problem == SimulationProblem.InvalidAmount) {
-                    publish(sessionId, SimulationStatus.ChooseAmount(problem = failure.problem))
-                } else {
-                    publish(sessionId, SimulationStatus.Loading)
-                    lookup(sessionId, failure.problem)
-                }
+                publish(sessionId, SimulationStatus.Loading)
+                lookup(sessionId, failure.problem)
             }
         }
     }
@@ -131,7 +119,7 @@ internal class SimulationViewModel(
     ) {
         try {
             val active = repository.getActive(sessionId)
-            val result = if (active == null) SimulationStatus.ChooseAmount(problem = creationProblem)
+            val result = if (active == null) SimulationStatus.ReadyToStart(problem = creationProblem)
             else SimulationStatus.Active(active)
             publish(sessionId, result)
         } catch (failure: SimulationException) {
