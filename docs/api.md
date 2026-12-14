@@ -1,8 +1,8 @@
-# PackMyBag - API Reference
+# PackMyBag Game - API Reference
 
-This document is the source of truth for HTTP endpoints and client-facing
-contracts. Implemented endpoints describe the current backend behavior;
-planned endpoints are not available until implemented.
+This reference covers routes registered in [Routing.kt](../backend/src/main/kotlin/Routing.kt).
+Examples describe the current backend. Routes marked for adaptation still
+use the simulator model.
 
 ## 1. General Conventions
 
@@ -23,19 +23,23 @@ planned endpoints are not available until implemented.
 | POST | [`/auth/login`](#42-login) | Credentials in body | Implemented |
 | POST | [`/auth/refresh`](#43-refresh-token) | Refresh token in body | Implemented |
 | POST | [`/auth/logout`](#44-logout) | Bearer access token | Implemented |
-| GET | [`/simulations/active`](#52-get-active-simulation) | Bearer access token | Implemented |
-| POST | [`/simulations`](#53-create-simulation) | Bearer access token | Implemented |
-| GET | [`/transactions`](#132-list-transactions) | Bearer access token | Implemented |
-| GET | [`/profile`](#151-get-profile) | Bearer access token | Implemented |
-| GET | [`/achievements`](#152-list-achievements) | Bearer access token | Implemented |
+| GET | [`/simulations/active`](#52-get-active-simulation) | Bearer access token | Implemented, needs adaptation |
+| POST | [`/simulations`](#53-create-simulation) | Bearer access token | Implemented, needs adaptation |
+| GET | [`/transactions`](#132-list-transactions) | Bearer access token | Implemented, needs adaptation |
+| GET | [`/profile`](#151-get-profile) | Bearer access token | Implemented, needs adaptation |
+| GET | [`/achievements`](#152-list-achievements) | Bearer access token | Implemented, needs adaptation |
 | GET | [`/`](#9-development-endpoints) | None | Development |
 | GET | [`/json/kotlinx-serialization`](#9-development-endpoints) | None | Development |
 
 ### Game data integration
 
-The game market catalog, price history, trading, and portfolio valuation
-endpoints are currently unavailable. Their REST contracts will be documented
-when the game data integration is implemented.
+Simulation creation accepts a starting balance. The game requires a fixed
+start and run lifecycle. Transaction history uses execution timestamps and
+needs game days. Profile and achievements still reflect simulator progression.
+The [GDD](GDD.md) defines the intended behavior.
+
+Market data, trading, portfolio, Next Day and startup operations are
+unavailable. Their game contracts are pending.
 
 ## 3. Common Request and Response Models
 
@@ -62,7 +66,7 @@ Used by Login and Refresh on success (`200 OK`, JSON).
 On refresh, `expiresIn` can be smaller than 900 near absolute session
 expiration. Both Login and Refresh set `Cache-Control: no-store`.
 
-See [System Architecture](architecture.md#41-authentication) for JWT
+See [System Architecture](architecture.md#authentication) for JWT
 claims, token lifetimes, security and session management.
 
 ### Shared credential validation
@@ -279,8 +283,9 @@ do not round invalid input.
 After authentication and validation, create a simulation atomically with
 the authenticated user's ID, both cash fields equal to the selected amount,
 a server-generated ID and creation timestamp, and NULL end time and final
-value. Do not modify any existing simulation, progression, holdings,
-transactions or snapshots.
+value. Existing runs and their financial history remain unchanged.
+After creation, the service evaluates progression separately. A failed
+achievement check does not undo creation.
 
 Enforce the one-active-simulation invariant using the existing partial
 unique index `ux_sim_one_active_per_user`. Concurrent or repeated valid
@@ -306,14 +311,12 @@ Successful creation responses use `Cache-Control: no-store`.
 - After login or successful session restoration, request the active
   simulation. On 200, open the authenticated home flow; on the documented
   404 response, open the account profile. Game creation UI is pending.
-- On 201 from creation, open the home flow using the returned simulation.
-- On 409 or an uncertain creation outcome (e.g. lost response), retrieve
-  the active simulation again before retrying creation.
+- For clients submitting a creation request, 201 returns the new simulation.
+  After 409 or an uncertain outcome, check the active simulation before retrying.
 - Treat authentication failures through the existing authentication flow.
   Transport failures, unexpected responses and server errors must not
   be interpreted as absence of a simulation.
-- Simulation reset is a separate, planned operation; creation never
-  archives or replaces an existing active run.
+- Creation never archives or replaces an active run.
 
 ## 7. Error Handling
 
@@ -366,7 +369,7 @@ production health checks.
 
 ## 10. Related Documentation
 
-- [Project Overview](overview.md)
+- [Game Design Document](GDD.md)
 - [System Architecture](architecture.md)
 - [Database Design](database.md)
 - [Backend setup and tests](../backend/README.md)
@@ -385,10 +388,9 @@ use `Cache-Control: no-store`.
 | 404 | `{"error":"Active simulation not found"}` |
 | 500 | Standard server error response |
 
-Financial values are plain decimal strings. Quantity uses 12 fractional digits,
-unit prices and average cost use 10, and USD amounts and percentages use 2.
-IDs are UUID strings and timestamps are UTC ISO 8601 strings. Nullable fields
-are present with JSON `null` when their value is unavailable.
+Quantity, unit price and USD amounts are decimal strings with 12, 10
+and 2 fractional digits respectively. IDs are UUID strings. Execution
+timestamps use UTC ISO 8601.
 
 ### 13.2 List Transactions
 
@@ -396,7 +398,7 @@ are present with JSON `null` when their value is unavailable.
 
 `GET /transactions?limit=20&offset=0` returns an object with `simulationId`,
 integer `limit` and `offset`, and a `transactions` array. Each item contains
-the immutable execution fields from [Execute Trade](#12-execute-trade)
+the stored execution fields
 (`transactionId`, `clientRequestId`, `simulationId`, `assetId`, `side`,
 `quantity`, `unitPriceUsd`, `grossAmountUsd`, `feeUsd`, `executedAt`) and
 the associated catalog `ticker` and `name`. Metadata is current catalog
@@ -448,33 +450,9 @@ before returning the page.
    Remove the token and expect 401. Use a token from an account without
    an active simulation and expect 404 with `Cache-Control: no-store`.
 
-#### PostgreSQL verification
-
-Use a disposable PostgreSQL database initialized with the project schema.
-Prepare two users with active simulations and a third without one. For
-the first user, seed a matching BUY and full SELL without a holdings row,
-set the asset inactive in the catalog, and give both trades the same
-`executed_at` but different transaction IDs. Give the second user's active
-simulation and the first user's archived simulation one trade each.
-Compare the first user's API response against this reference query in
-psql, after setting `user_id` to the first user's UUID.
-
-```sql
-SELECT t.*, a.ticker, a.name
-FROM simulation_runs s
-JOIN transactions t ON t.simulation_id = s.id
-JOIN assets a ON a.id = t.asset_id
-WHERE s.user_id = :'user_id'::uuid AND s.ended_at IS NULL
-ORDER BY t.executed_at DESC, t.id DESC;
-```
-
-Confirm both trades for the inactive asset appear in descending UUID
-order, with their stored amounts and no entries from other simulations.
-Check that `limit=1` with offsets 0, 1, and 2 returns the first trade,
-the second trade, and an empty array respectively. Sign in as the second
-user and verify that only their trade appears. Check 404 for the third
-user, then create an empty active simulation and check for 200 with an
-empty array.
+With seeded data, verify that only the authenticated user's active run
+appears, including fully sold positions and inactive assets. Check ordering
+by descending transaction ID for equal timestamps.
 
 ## 15. Profile and Progression
 
@@ -513,8 +491,8 @@ returning `200 OK`. It works for accounts without an active simulation.
 the next level minimum minus total XP. `xpRequiredForLevel` is the difference
 between the two level minimums. `levelProgress` is the fraction
 `xpIntoLevel / xpRequiredForLevel` in the half-open interval [0, 1).
-Achievement counts use the same visibility rule as the catalog. See the
-[level formula](overview.md#5-achievements--progression).
+Achievement counts use the same visibility rule as the catalog. Level `L`
+starts at `50 × L × (L - 1)` XP, beginning with level 1 at 0 XP.
 
 ### 15.2 List Achievements
 

@@ -3,7 +3,7 @@
 ## Local setup
 
 1. Set `DB_JDBC_URL`, `DB_USERNAME`, and `DB_PASSWORD` for a PostgreSQL
-   database initialized with the [current schema](../database/packmybag_schema.sql).
+   database initialized with the [existing simulator schema](../database/packmybag_schema.sql).
    Configure `AUTH_JWT_SIGNING_KEY` as described in the
    [backend README](../backend/README.md). Start the backend with
    `gradlew.bat run` from `backend/`.
@@ -37,23 +37,14 @@
 
 The [API reference](api.md#4-authentication) defines the server contracts.
 
-## Simulation initialization
+## Current navigation after sign-in
 
-Android displays a loading indicator during the active simulation lookup.
-An active simulation opens the home flow even when its cash balance is zero.
-The documented absence response opens the starting balance screen. Lookup
-failures show a retry action.
+Android shows a loading indicator while looking up the active simulation.
+An active simulation opens the home flow even when cash is zero. The
+documented absence response opens Profile. A failed lookup offers retry.
+The activity-scoped simulation ViewModel survives configuration changes
+and clears its state when the session ends.
 
-Choose an existing preset or enter a custom USD amount using a decimal
-point. A submission disables the amount controls until it finishes. If the
-server reports a conflict or the creation outcome is uncertain, Android
-checks for an active simulation before allowing another submission.
-
-Simulation requests use the same bearer token and synchronized token
-rotation as authentication. The activity-scoped simulation ViewModel keeps
-state through configuration changes and clears it when the authentication
-session ends. The balance selection screen sits outside the authenticated
-back stack.
-
-See [Simulation Initialization](api.md#5-simulation-initialization) for
-the endpoint contracts.
+The server accepts a starting amount, but the current Android setup flow
+has no balance picker or game creation screen. Game creation is planned.
+See [Simulation initialization](api.md#5-simulation-initialization).

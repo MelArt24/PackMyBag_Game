@@ -1,53 +1,36 @@
-# PackMyBag
+# PackMyBag Game
 
-PackMyBag is an Android application for simulating investments in financial assets using virtual money. It allows users to practice portfolio management, explore market behavior, and track investment performance without risking real funds.
+PackMyBag Game is a turn-based Android investment strategy game in development.
+The goal is to grow a portfolio of virtual USD over 60 game days. Each run
+will have its own simulated stock market, events and startup opportunities.
+No real money or real trades are involved.
 
-> **Project status:** Early development. The Android
-> application is connected to the Ktor backend for registration, sign-in,
-> session refresh, logout, and account progression. PostgreSQL is hosted on Neon.
+## Current status
 
-## Planned Features
+Android supports registration, sign-in, session restoration, logout and
+account progression. The server also exposes active simulation lookup,
+simulation creation and transaction history using the existing simulator
+model. Android opens Profile when no simulation exists.
 
-- **Virtual trading** - buy and sell stocks and cryptocurrencies using simulated funds.
-- **Fractional investments** - purchase fractions of supported assets.
-- **Portfolio tracking** - monitor holdings, available balance, and investment performance.
-- **Historical charts** - explore asset performance across different time periods.
-- **Simulation reset** - start a new simulation while preserving previous simulation history and progression.
-- **Account-linked portfolios** - maintain individual portfolios and investment history.
+The playable loop is pending. Game creation, market simulation, trading,
+portfolio valuation and Next Day are not yet available together. See the
+[Game Design Document](docs/GDD.md) for MVP priorities and open questions.
 
-## Tech Stack
+## Repository
 
-| Component | Technology |
-|---|---|
-| Android | Kotlin, Jetpack Compose, Material 3 |
-| Navigation | Navigation Compose |
-| Serialization | Kotlinx Serialization |
-| Backend | Kotlin, Ktor, Netty |
-| Database | PostgreSQL (Neon) |
-| Hosting | Google Cloud (planned) |
-| Version Control | Git, GitHub |
+| Directory | Contents |
+| --- | --- |
+| [android](android/) | Kotlin and Jetpack Compose client |
+| [backend](backend/) | Ktor REST server with JDBC |
+| [database](database/) | PostgreSQL scripts for the existing simulator |
+| [docs](docs/) | Design and implementation notes |
 
-## Repository Structure
+## Development
 
-```text
-PackMyBag/
-├── android/       # Android application
-├── backend/       # Backend service
-├── database/      # PostgreSQL schema and migrations
-├── docs/          # Project documentation
-└── README.md      # Project overview
-```
+Start with [Android authentication and local setup](docs/android-auth.md)
+and the [backend guide](backend/README.md). See the [API reference](docs/api.md)
+for available endpoints and the [Android progression guide](docs/android-progression.md)
+for manual checks.
 
-## Documentation
-
-- [Project Overview](docs/overview.md)
-- [System Architecture](docs/architecture.md)
-- [Database Design](docs/database.md)
-- [API Reference](docs/api.md)
-- [Android Authentication Setup](docs/android-auth.md)
-- [Android Progression and Verification](docs/android-progression.md)
-- [PostgreSQL Schema](database/packmybag_schema.sql)
-
-## Disclaimer
-
-PackMyBag is an educational investment simulator. It does not execute real trades, manage real funds, or provide personalized financial advice.
+The [architecture](docs/architecture.md) and [database notes](docs/database.md)
+describe the transition to the game.
