@@ -217,7 +217,8 @@ CREATE TABLE game_daily_reports (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (simulation_id, completed_day),
     UNIQUE (simulation_id, client_request_id),
-    FOREIGN KEY (simulation_id, completed_day) REFERENCES portfolio_snapshots ON DELETE CASCADE
+    CONSTRAINT fk_report_run FOREIGN KEY (simulation_id) REFERENCES simulation_runs(id) ON DELETE CASCADE,
+    CONSTRAINT ck_report_day CHECK (completed_day BETWEEN 1 AND 60)
 );
 
 CREATE TABLE game_events (

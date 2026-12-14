@@ -25,6 +25,9 @@ use the simulator model.
 | POST | [`/auth/logout`](#44-logout) | Bearer access token | Implemented |
 | GET | [`/games/active`](#52-get-active-game) | Bearer access token | Implemented |
 | POST | [`/games`](#53-create-game) | Bearer access token | Implemented |
+| POST | [`/games/{gameId}/next-day`](#61-next-day) | Bearer access token | Implemented through Day 59 |
+| GET | [`/games/{gameId}/market`](#62-market) | Bearer access token | Implemented |
+| GET | [`/games/{gameId}/market/{assetId}/history`](#63-price-history) | Bearer access token | Implemented |
 | GET | [`/transactions`](#132-list-transactions) | Bearer access token | Implemented, needs adaptation |
 | GET | [`/profile`](#151-get-profile) | Bearer access token | Implemented, needs adaptation |
 | GET | [`/achievements`](#152-list-achievements) | Bearer access token | Implemented, needs adaptation |
@@ -38,7 +41,7 @@ Transaction history uses execution timestamps and
 needs game days. Profile and achievements still reflect simulator progression.
 The [GDD](GDD.md) defines the intended behavior.
 
-Market data, trading, portfolio, Next Day and startup operations are
+Trading, portfolio and startup operations are
 unavailable. Their game contracts are pending.
 
 ## 3. Common Request and Response Models
@@ -271,6 +274,77 @@ The server sets starting capital and initializes a new independent market.
 A competing or repeated request cannot overwrite the active game. After
 409 or an uncertain outcome, retrieve the active game before retrying.
 Only the documented 404 confirms absence. Neither route evaluates achievements.
+
+## 6. Basic Next Day and market
+
+All three endpoints use the JWT subject. Invalid UUIDs or malformed request
+bodies return 400 with `{"error":"INVALID_REQUEST"}`. Missing or invalid
+authentication returns 401. Missing and foreign games share a 404 response
+(`GAME_NOT_FOUND`, or `HISTORY_NOT_FOUND` for history). Responses use no-store.
+
+### 6.1 Next Day
+
+POST `/games/{gameId}/next-day` accepts JSON with a UUID and an integer day.
+
+```json
+{"clientRequestId":"512c1d40-a1f7-4a08-9fc1-1a00895ac91c","expectedDay":12}
+```
+
+200 OK returns the saved report. The difficulty describes the completed day.
+
+```json
+{
+  "gameId":"85c412f8-28ee-4152-a59d-1d0eb5d3db0e",
+  "clientRequestId":"512c1d40-a1f7-4a08-9fc1-1a00895ac91c",
+  "completedDay":12,
+  "currentDay":13,
+  "completedDifficulty":"BEGINNER",
+  "marketTrend":"BULL"
+}
+```
+
+Retry with the same game, request ID and expected day after an uncertain
+outcome. Even after later transitions the original report is returned.
+Use a new ID for each new day. Conflicts return 409 with an `error` string.
+
+| Code | Meaning |
+|---|---|
+| REQUEST_ID_REUSED | The same game and request ID were used for a different day. |
+| GAME_INACTIVE | The run already ended. |
+| STALE_DAY | The expected day differs from the current day. |
+| RESOLUTION_PENDING | Day 59 can advance to Day 60. Completing Day 60 is blocked until Game Resolution ships. Day 61 never exists. |
+
+Only market prices and trends resolve. No events, portfolio valuation,
+startup payouts, progression or game results are included.
+
+### 6.2 Market
+
+GET `/games/{gameId}/market` returns 200 with an array sorted by ticker.
+Each entry contains the following fields.
+
+```json
+{
+  "assetId":"d965127e-dc4e-417e-a794-51dbbb503084",
+  "ticker":"ABC","name":"Example","description":"Example company",
+  "sector":"TECHNOLOGY","riskLevel":"HIGH","status":"ACTIVE",
+  "priceUsd":"101.00","changeUsd":"1.00","changePct":"1.00"
+}
+```
+
+Status is ACTIVE or BANKRUPT. Changes compare the latest price with the
+preceding history point. Both changes start at zero. The percentage uses
+percentage points rounded half up to two places and is null for a zero
+reference price. USD values are decimal strings.
+
+### 6.3 Price history
+
+GET `/games/{gameId}/market/{assetId}/history` returns 200 with all points
+in ascending game day order, starting with the Day 0 opening price.
+Missing assets return 404 with `HISTORY_NOT_FOUND`.
+
+```json
+[{"day":0,"priceUsd":"100.00"},{"day":1,"priceUsd":"101.00"}]
+```
 
 ## 7. Error Handling
 

@@ -90,7 +90,7 @@ alone cannot authorize a trade or a reference to another run's market.
 | Table | Purpose and guarantees |
 | --- | --- |
 | portfolio_snapshots | One closing valuation per run and game_day. Total equity equals cash plus holdings value plus locked startup principal. All components are required. |
-| game_daily_reports | Saved Next Day response as a JSONB object, with creation time and request key. The primary key (simulation_id, completed_day) also references the corresponding snapshot. Insert the snapshot first. |
+| game_daily_reports | Saved Next Day response as a JSONB object, with creation time and request key. One row per run and completed day (1–60), unique request ID per run. References simulation_runs directly. |
 | game_events | At most one realized event per run and day. Global effects have no target, sector effects require a sector and company effects require a market entry. Unexpected expenses store only actual cash lost, possibly zero. |
 | startup_offers | A template code, category (ESTABLISHED, GROWTH or MOONSHOT) and inclusive availability window per offer. Start days are unique within a run. |
 | startup_investments | One commitment per offer, linked by run and offer ID. Principal is $100–3,000. Maturity follows investment and cannot exceed Day 60. ACTIVE has no result. RESOLVED requires SUCCESS above principal, PARTIAL_LOSS strictly between zero and principal, or FAILURE with zero payout. Active maturities have a partial index. |
@@ -126,7 +126,7 @@ ensure completeness, authorize actions and serialize state changes.
    open offer at a time, including overlapping windows with different
    start days. Debit principal and insert the investment atomically.
    Keep principal locked at cost until maturity. No early exit or fee.
-5. **Next Day.** Resolve exactly the current day using its difficulty
+5. **Next Day (full design).** Resolve exactly the current day using its difficulty
    and seeded randomness. Apply event eligibility, targeting, frequency
    and bankruptcy limits. Cap expenses at cash. Apply trend durations,
    volatility, the daily price cap and price floor. Bankruptcy is permanent.
@@ -153,11 +153,15 @@ Game creation requires the seeded catalog of 20 assets.
 Legacy catalog queries use removed instrument metadata. Trading inserts omit game_day and realized
 P&L. Portfolio history uses calendar dates and valuation status.
 Transaction history needs game-day ordering and fields. The backend
-still needs market resolution, startup processing,
-report replay and game-specific progression.
+implements Basic Next Day and report replay. Existing game databases
+using the snapshot foreign key need [migration 003](../database/migrations/003_basic_next_day.sql)
+once before deployment. Fresh schemas already include it. Basic reports
+require no portfolio snapshot. Full resolution must write real valuations
+atomically with reports. Events, startups, progression and Day 60 resolution
+remain pending.
 
 The existing SQL gross check uses PostgreSQL numeric rounding. Align
 server rounding for fees, WAC, payouts, residual sales and valuations
 before enabling writes. Event weights, startup template reuse and the
-report JSON contract remain open. Balance values are provisional.
+extended report JSON contract remain open. Balance values are provisional.
 Revisit SQL amount checks if the configured limits change.

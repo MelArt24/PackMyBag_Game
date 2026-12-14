@@ -8,7 +8,7 @@ HTTP requests and session storage. Ktor routes authenticate requests and
 delegate work to services and repositories backed by PostgreSQL over JDBC.
 
 [Routing.kt](../backend/src/main/kotlin/Routing.kt) registers authentication,
-active game lookup and creation, transaction history, profile and achievements.
+game creation and lookup, Basic Next Day, market reads, transaction history, profile and achievements.
 Trading and portfolio handlers remain in the source tree but are not registered.
 See the [API reference](api.md) for availability and adaptation notes.
 
@@ -35,11 +35,10 @@ for recovery and navigation.
 [Game routes](api.md#5-game-lifecycle) use the JWT subject as the owner.
 SimulationService supplies a SecureRandom seed generator and moves JDBC
 work to the IO dispatcher. SimulationRepository draws a fresh 64-bit seed
-inside the transaction. MarketInitializer uses a per-run SplittableRandom
-stream, sampling the global direction with Day 1 difficulty weights, then
-the global rate and duration. Company draws follow ticker order under the
-PostgreSQL C collation so catalog UUIDs and insertion order do not affect
-the result. Rates use integer steps at the configured decimal scale.
+inside the transaction. MarketInitializer uses the same Day 1 trend
+generators as the market engine. Catalog tickers must stay stable within
+a run. Existing saved trends remain valid, but the old sequential random
+stream and the new generator can produce different starts for a seed.
 
 The run insert targets the unique ACTIVE index. A conflict returns no row
 and skips asset initialization. The winning transaction batches states at
@@ -47,6 +46,37 @@ base prices and copies them to Day 0 history. An unexpected asset count
 or write failure rolls back the entire game. The public DTO derives
 difficulty from the stored day and uses configured duration and target.
 Neither route writes account progress or changes archived games.
+
+### Daily market calculation
+
+The internal game/market package has no JDBC or HTTP dependencies.
+MarketSimulationEngine.resolve takes a seed, the day being completed,
+a market state keyed by ticker and optional fractional event modifiers.
+It returns closing prices and remaining trends without advancing the
+game clock. Basic Next Day passes no event modifiers. Event selection and
+bankruptcy triggers remain future work.
+
+MarketRepository runs JDBC on the IO dispatcher. Under READ COMMITTED,
+the shared simulation row lock serializes writers. After checking ownership,
+advance replays a matching report or rejects a reused key before checking
+status and day. It saves closing trends, prices, history, the next day and
+the complete basic report atomically. Day 60 stays active until Game
+Resolution is available. Each market read uses one owner-filtered query
+and exposes only public fields. See [API contracts](api.md#6-basic-next-day-and-market).
+
+Each local SplittableRandom uses the first eight SHA-256 bytes as a
+big-endian long. The UTF-8 key is `market-v1|seed|day|mechanic|ticker`,
+with an empty ticker for GLOBAL and separate COMPANY and VOLATILITY
+streams per ticker. Global weights follow MarketTrend declaration order.
+Rates are sampled in integer steps at the configured rate scale.
+
+A trend with zero days left regenerates before pricing. Each applied
+trend consumes one day. Difficulty changes volatility immediately and
+affects direction probabilities only at global renewal. For active assets
+the engine adds both trend rates, volatility and the supplied effect
+(default zero), caps the sum at +/-60%, applies it to the current price,
+floors at $0.01 and rounds once to cents with HALF_UP. Bankrupt assets
+stay at zero regardless of modifiers.
 
 ## Planned game architecture
 
@@ -74,8 +104,8 @@ execution record change atomically. Replaying a `client_request_id` must
 not execute the trade again. Buys update weighted average cost and partial
 sales preserve it.
 
-Next Day commits the entire transition in one PostgreSQL transaction.
+The planned full Next Day transition commits in one PostgreSQL transaction.
 This includes market changes, events, payouts, portfolio valuation,
 progression and the new day or final result. A retry returns the recorded
 outcome without advancing again, rerolling results or duplicating payouts
-or XP. The storage design and HTTP contracts remain open.
+or XP. The extended report contract remains open.
