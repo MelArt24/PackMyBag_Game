@@ -6,16 +6,13 @@ import com.am24.packmybag.data.trading.TradeSide
 import com.am24.packmybag.data.trading.TradingApi
 import com.am24.packmybag.data.trading.TradingRepository
 import com.am24.packmybag.domain.CatalogAsset
-import com.am24.packmybag.domain.MarketQuotesState
 import com.am24.packmybag.presentation.simulation.SimulationViewModel
 import java.math.BigDecimal
 import java.math.RoundingMode
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.StateFlow
 
 internal class TradingViewModel(
     simulation: SimulationViewModel,
-    private val quotes: StateFlow<MarketQuotesState>,
     api: TradingApi,
     private val investments: InvestmentState,
     onTradeSuccess: (String) -> Unit = {},
@@ -36,7 +33,6 @@ internal class TradingViewModel(
             val limit = investments.sellLimit(sessionId, asset.id.toString())
             if (limit != null && quantity > limit) return false
         }
-        if (!quotes.value.withAsset(asset).canTrade) return false
         return repository.submit(sessionId, asset, side, quantity)
     }
 
@@ -56,5 +52,5 @@ internal fun tradeQuantity(input: String, step: BigDecimal): BigDecimal? {
     }
 }
 
-internal fun QuotedAsset.estimatedAmount(quantity: BigDecimal): BigDecimal? =
-    quote?.priceUsd?.takeIf { canTrade }?.multiply(quantity)?.setScale(2, RoundingMode.HALF_UP)
+internal fun estimatedTradeAmount(priceUsd: BigDecimal?, quantity: BigDecimal): BigDecimal? =
+    priceUsd?.takeIf { it.signum() > 0 }?.multiply(quantity)?.setScale(2, RoundingMode.HALF_UP)

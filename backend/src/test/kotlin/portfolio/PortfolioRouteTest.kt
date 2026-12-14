@@ -5,7 +5,7 @@ import com.am24.configureSecurity
 import com.am24.configureSerialization
 import com.am24.configureStatusPages
 import com.am24.login.testSigningConfig
-import com.am24.marketdata.quotes.QuoteStatus
+import com.am24.portfolio.QuoteStatus
 import io.ktor.client.HttpClient
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.get

@@ -262,7 +262,6 @@ private val HistoryProblem.message: String
         HistoryProblem.InvalidPeriod -> "This history period is unavailable."
         HistoryProblem.AssetNotFound -> "This asset is no longer available."
         HistoryProblem.UnsupportedAsset -> "Price history is unavailable for this asset."
-        HistoryProblem.CalendarUnavailable -> "The exchange calendar is unavailable."
         HistoryProblem.ProviderUnavailable -> "The price history provider is unavailable."
         HistoryProblem.RateLimited -> "The history provider is rate limiting requests."
         HistoryProblem.Timeout -> "The history request timed out."

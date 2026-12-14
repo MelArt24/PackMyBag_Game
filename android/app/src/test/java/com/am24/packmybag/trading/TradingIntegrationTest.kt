@@ -12,27 +12,19 @@ import com.am24.packmybag.data.trading.TradingRepository
 import com.am24.packmybag.domain.AuthException
 import com.am24.packmybag.domain.AuthProblem
 import com.am24.packmybag.domain.CatalogAsset
-import com.am24.packmybag.domain.MarketQuote
-import com.am24.packmybag.domain.MarketQuotesState
 import com.am24.packmybag.domain.PortfolioException
 import com.am24.packmybag.domain.PortfolioProblem
 import com.am24.packmybag.domain.PortfolioRepository
-import com.am24.packmybag.domain.QuoteConnectionStatus
-import com.am24.packmybag.domain.QuoteSource
-import com.am24.packmybag.domain.QuoteStatus
-import com.am24.packmybag.domain.QuoteSyncStatus
 import com.am24.packmybag.domain.Simulation
 import com.am24.packmybag.domain.SimulationException
 import com.am24.packmybag.domain.SimulationProblem
 import com.am24.packmybag.domain.SimulationRepository
-import com.am24.packmybag.domain.TradingSessionStatus
-import com.am24.packmybag.presentation.estimatedAmount
+import com.am24.packmybag.presentation.estimatedTradeAmount
 import com.am24.packmybag.presentation.InvestmentState
 import com.am24.packmybag.presentation.TradingViewModel
 import com.am24.packmybag.presentation.PortfolioScope
 import com.am24.packmybag.presentation.simulation.SimulationViewModel
 import com.am24.packmybag.presentation.tradeQuantity
-import com.am24.packmybag.presentation.withAsset
 import java.math.BigDecimal
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
@@ -129,15 +121,8 @@ class TradingIntegrationTest {
 
     @Test
     fun refreshesProgressionOnNewExecutionAndIdempotentReplay() {
-        val quote = MarketQuote(
-            asset.id.toString(), asset.ticker, BigDecimal.TEN, "2026-12-04T15:00:00Z",
-            null, null, QuoteSource.TIINGO, QuoteStatus.FRESH, TradingSessionStatus.OPEN, true,
-        )
-        val live = MarketQuotesState(
-            mapOf(asset.id.toString() to quote), QuoteConnectionStatus.CONNECTED, QuoteSyncStatus.SYNCHRONIZED,
-        )
         val progressionRefreshes = mutableListOf<String>()
-        val model = TradingViewModel(simulation, MutableStateFlow(live), api, investments,
+        val model = TradingViewModel(simulation, api, investments,
             onTradeSuccess = { progressionRefreshes += it }, scope = scope)
         respond = { execution(201, it) }
         assertTrue(model.submit("first", asset, TradeSide.BUY, "1"))
@@ -152,7 +137,7 @@ class TradingIntegrationTest {
     }
 
     @Test
-    fun validatesQuantityAndUsesExactEstimatesOnlyForEligibleQuotes() {
+    fun validatesQuantityAndEstimatesFromPositivePrices() {
         val step = BigDecimal("0.025")
         assertEquals(BigDecimal("0.125"), tradeQuantity("0.1250", step))
         for (input in listOf("0", "-1", "+1", "1e-1", "0.01", ".125", "1.", " 1", "10000000000000000")) {
@@ -161,32 +146,9 @@ class TradingIntegrationTest {
         assertNull(tradeQuantity("0.0000000000001", asset.quantityStep))
         assertNull(tradeQuantity("1", BigDecimal.ZERO))
 
-        val quote = MarketQuote(
-            asset.id.toString(), asset.ticker, BigDecimal("123.4567890123"), "2026-12-04T15:00:00Z",
-            null, null, QuoteSource.TIINGO, QuoteStatus.FRESH, TradingSessionStatus.OPEN, true,
-        )
-        val live = MarketQuotesState(
-            mapOf(asset.id.toString() to quote), QuoteConnectionStatus.CONNECTED, QuoteSyncStatus.SYNCHRONIZED,
-        )
-        assertTrue(live.withAsset(asset).canTrade)
-        assertEquals(BigDecimal("15.43"), live.withAsset(asset).estimatedAmount(BigDecimal("0.125")))
-        val ineligible = listOf(
-            live.copy(quotes = emptyMap()),
-            live.copy(connection = QuoteConnectionStatus.RETRYING),
-            live.copy(synchronization = QuoteSyncStatus.AWAITING_SNAPSHOT),
-        ) + listOf(
-            quote.copy(quoteStatus = QuoteStatus.STALE),
-            quote.copy(quoteStatus = QuoteStatus.UNAVAILABLE),
-            quote.copy(tradingSessionStatus = TradingSessionStatus.CLOSED),
-            quote.copy(tradingSessionStatus = TradingSessionStatus.CALENDAR_UNAVAILABLE),
-            quote.copy(priceUsd = null),
-            quote.copy(priceUsd = BigDecimal.ZERO),
-            quote.copy(isTradable = false),
-        ).map { live.copy(quotes = mapOf(asset.id.toString() to it)) }
-        for (market in ineligible) {
-            assertFalse(market.withAsset(asset).canTrade)
-            assertNull(market.withAsset(asset).estimatedAmount(BigDecimal.ONE))
-        }
+        assertEquals(BigDecimal("15.43"), estimatedTradeAmount(BigDecimal("123.4567890123"), BigDecimal("0.125")))
+        assertNull(estimatedTradeAmount(null, BigDecimal.ONE))
+        assertNull(estimatedTradeAmount(BigDecimal.ZERO, BigDecimal.ONE))
     }
 
     @Test

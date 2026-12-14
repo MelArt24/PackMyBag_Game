@@ -75,20 +75,6 @@ class TradeCalculationsTest {
     }
 
     @Test
-    fun `subtracts cumulative purchases and floors remaining ADTV allowance to the step`() {
-        fun allowance(adtv: String, purchased: String, step: String = "0.25") =
-            remainingPurchaseAllowance(adtv.toBigDecimal(), purchased.toBigDecimal(), step.toBigDecimal())
-
-        assertEquals("7.750000000000".toBigDecimal(), allowance("1024", "2.25"))
-        assertEquals("8.000000000000".toBigDecimal(), allowance("1025", "2.25"))
-        assertEquals("0.000000000000".toBigDecimal(), allowance("100", "1.25"))
-        assertEquals("0.000000000000".toBigDecimal(), allowance("0", "0"))
-        assertEquals("9999999999999999.000000000000".toBigDecimal(), allowance("1E30", "0", "1"))
-        fails(TradeFailure.INVALID_LIQUIDITY_DATA) { allowance("100", "-1") }
-        fails(TradeFailure.INVALID_LIQUIDITY_DATA) { allowance("-1", "0") }
-    }
-
-    @Test
     fun `enforces database capacities on inputs and calculated results`() {
         val maxQuantity = "9999999999999999.999999999999"
         val maxPrice = "99999999999999.9999999999"

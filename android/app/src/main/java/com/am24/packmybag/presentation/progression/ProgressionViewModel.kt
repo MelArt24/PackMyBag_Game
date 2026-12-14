@@ -25,9 +25,6 @@ internal data class ProgressionUiState(
     val refreshing: Boolean = false,
     val profileProblem: ProgressionProblem? = null,
     val catalogProblem: ProgressionProblem? = null,
-    val eventProblem: ProgressionProblem? = null,
-    val eventInFlight: Boolean = false,
-    val eventAsset: String? = null,
     val queue: List<ProgressionBanner> = emptyList(),
 )
 
@@ -43,11 +40,7 @@ internal class ProgressionViewModel(
     private var notifications = ProgressionNotifications()
     private var requests = Mutex()
     private var refreshJob: Job? = null
-    private var eventJob: Job? = null
     private var refreshAgain = false
-    private var yearViewAccepted = false
-    private val failedEvents = mutableMapOf<String, ProgressionProblem>()
-    private val eventUnlocks = mutableMapOf<String, Achievement>()
 
     init {
         workScope.launch { session.collect { syncSession() } }
@@ -57,14 +50,9 @@ internal class ProgressionViewModel(
         val id = session.value
         if (state.value.sessionId == id) return
         refreshJob?.cancel()
-        eventJob?.cancel()
         refreshJob = null
-        eventJob = null
         requests = Mutex()
         refreshAgain = false
-        yearViewAccepted = false
-        failedEvents.clear()
-        eventUnlocks.clear()
         notifications = ProgressionNotifications()
         mutableState.value = ProgressionUiState(sessionId = id)
         if (id != null) refresh(id)
@@ -113,18 +101,15 @@ internal class ProgressionViewModel(
                     if (session.value != id) return@launch
                     val current = state.value
                     val items = catalog.first?.let { latest ->
-                        mergeCatalog(latest, current.catalog.orEmpty().filter { it.isUnlocked } + eventUnlocks.values)
+                        mergeCatalog(latest, current.catalog.orEmpty().filter { it.isUnlocked })
                     }
                     val banners = items?.let { notifications.achievements(it) }.orEmpty()
                     val updatedProfile = profile.first ?: current.profile
                     val progression = profile.first?.progression ?: current.progression
                     val level = progression?.let { notifications.level(it, items ?: current.catalog) }
-                    val longViewKnown = items.orEmpty().any { it.code == LONG_VIEW && it.isUnlocked }
                     mutableState.value = current.copy(
                         profile = updatedProfile,
                         progression = progression,
-                        eventProblem = current.eventProblem.takeUnless { longViewKnown },
-                        eventAsset = current.eventAsset.takeUnless { longViewKnown },
                         catalog = items ?: current.catalog,
                         profileProblem = profile.second,
                         catalogProblem = catalog.second,
@@ -133,60 +118,6 @@ internal class ProgressionViewModel(
                 }
             } while (refreshAgain)
             mutableState.value = state.value.copy(refreshing = false)
-        }
-    }
-
-    fun yearHistoryDisplayed(
-        id: String,
-        assetId: String,
-        retry: Boolean = false,
-        stillDisplayed: () -> Boolean,
-    ) {
-        val current = state.value
-        if (session.value != id || current.sessionId != id || eventJob?.isActive == true ||
-            !stillDisplayed() || yearViewAccepted || current.catalog.orEmpty().any { it.code == LONG_VIEW && it.isUnlocked }
-        ) return
-        val failure = failedEvents[assetId]
-        if (failure != null && (!retry || !failure.canRetryEvent)) return
-        mutableState.value = current.copy(eventInFlight = true)
-        eventJob = workScope.launch {
-            try {
-                requests.withLock {
-                    if (session.value != id || !stillDisplayed() ||
-                        state.value.catalog.orEmpty().any { it.code == LONG_VIEW && it.isUnlocked }
-                    ) return@withLock
-                    mutableState.value = state.value.copy(eventProblem = null, eventAsset = assetId)
-                    val (result, problem) = fetch { repository.viewYearHistory(id, assetId) }
-                    currentCoroutineContext().ensureActive()
-                    if (session.value != id) return@launch
-                    val latest = state.value
-                    if (result == null) {
-                        failedEvents[assetId] = requireNotNull(problem)
-                        mutableState.value = latest.copy(eventProblem = problem)
-                        return@withLock
-                    }
-                    failedEvents.clear()
-                    yearViewAccepted = true
-                    val unlocks = result.newlyUnlockedAchievements
-                    unlocks.filter { it.isUnlocked }.associateByTo(eventUnlocks) { it.code }
-                    val banners = notifications.achievements(unlocks, explicit = true)
-                    val catalog = latest.catalog?.let { mergeCatalog(it, unlocks) }
-                    val level = notifications.level(result.progression, catalog)
-                    mutableState.value = latest.copy(
-                        profile = latest.profile?.copy(progression = result.progression),
-                        progression = result.progression,
-                        catalog = catalog,
-                        eventAsset = null,
-                        eventProblem = null,
-                        queue = latest.queue + banners + listOfNotNull(level),
-                    )
-                    refresh(id, afterMutation = true)
-                }
-            } finally {
-                if (session.value == id && state.value.sessionId == id) {
-                    mutableState.value = state.value.copy(eventInFlight = false)
-                }
-            }
         }
     }
 
@@ -211,8 +142,3 @@ internal class ProgressionViewModel(
         return byCode.values.sortedBy { it.code }
     }
 }
-
-internal val ProgressionProblem.canRetryEvent: Boolean
-    get() = this == ProgressionProblem.Connection || this == ProgressionProblem.Service
-
-private const val LONG_VIEW = "LONG_VIEW"

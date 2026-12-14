@@ -1,8 +1,5 @@
 package com.am24.progression
 
-import com.am24.assets.CatalogAsset
-import com.am24.marketdata.history.HistoricalPeriod
-import com.am24.marketdata.history.supportsAssetHistory
 import com.am24.portfolio.Portfolio
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -12,14 +9,9 @@ import java.time.Clock
 import java.time.Instant
 import java.util.UUID
 
-internal data class ProgressionEvent(val type: String, val assetId: UUID, val period: String)
-internal enum class ProgressionEventFailure { INVALID_TYPE, INVALID_PERIOD, ASSET_NOT_FOUND, UNSUPPORTED_ASSET }
-internal class InvalidProgressionEvent(val reason: ProgressionEventFailure) : IllegalArgumentException(reason.name)
-
 internal class AchievementEngine(
     private val store: ProgressionStore,
-    private val activePortfolio: suspend (UUID) -> Pair<Portfolio, Instant>?,
-    private val findActiveAsset: suspend (UUID) -> CatalogAsset?,
+    private val activePortfolio: (suspend (UUID) -> Pair<Portfolio, Instant>?)? = null,
     private val clock: Clock = Clock.systemUTC(),
 ) {
     suspend fun simulationCreated(userId: UUID) {
@@ -40,23 +32,10 @@ internal class AchievementEngine(
         return read(userId)
     }
 
-    suspend fun handleEvent(userId: UUID, event: ProgressionEvent): ProgressionEventResult {
-        if (event.type != "ASSET_HISTORY_VIEWED") throw InvalidProgressionEvent(ProgressionEventFailure.INVALID_TYPE)
-        if (event.period != HistoricalPeriod.YEAR.wireValue) {
-            throw InvalidProgressionEvent(ProgressionEventFailure.INVALID_PERIOD)
-        }
-        val asset = findActiveAsset(event.assetId)
-            ?: throw InvalidProgressionEvent(ProgressionEventFailure.ASSET_NOT_FOUND)
-        if (!asset.supportsAssetHistory()) throw InvalidProgressionEvent(ProgressionEventFailure.UNSUPPORTED_ASSET)
-
-        val unlocked = award(userId, setOf(AchievementCode.LONG_VIEW))
-        return ProgressionEventResult(unlocked, read(userId))
-    }
-
     private suspend fun evaluate(userId: UUID) {
         val activity = withContext(Dispatchers.IO) { store.readActivity(userId) }
         val candidates = AchievementRules.account(activity).toMutableSet()
-        activePortfolio(userId)?.let { (portfolio, startedAt) ->
+        activePortfolio?.invoke(userId)?.let { (portfolio, startedAt) ->
             candidates += AchievementRules.diversification(portfolio)
             candidates += AchievementRules.performance(portfolio)
             candidates += AchievementRules.duration(startedAt, clock.instant())

@@ -1,5 +1,8 @@
 # PackMyBag - System Architecture
 
+> This document describes the legacy simulator. For game requirements, see
+> [GDD](GDD.md). For endpoints currently registered, see [API Reference](api.md).
+
 ## 1. Overview
 
 PackMyBag is designed as a client-server investment simulation system.
@@ -84,7 +87,7 @@ to 60 seconds. A connection synchronized for at least 30 seconds resets the
 retry delay. Authentication rejections use the same serialized token rotation
 as REST requests. A second rejection before synchronization ends recovery
 for that token. Each connection requires its own initial snapshot. See the
-[wire contract](api.md#6-market-quote-stream).
+[wire contract](api.md#game-data-integration).
 
 #### Android asset catalog and details
 
@@ -99,7 +102,7 @@ changes.
 During stream interruptions, the catalog remains available and retained
 prices are labeled stale. The details controls require a synchronized
 stream, a fresh quote, an open market, and server-reported market eligibility.
-See the [asset catalog endpoint reference](api.md#11-asset-catalog).
+See the [asset catalog endpoint reference](api.md#game-data-integration).
 
 #### Android trade execution
 
@@ -108,7 +111,7 @@ gross amount from the existing quote stream. Android sends the asset UUID,
 active simulation UUID, side, quantity, and an idempotency UUID through the
 shared authenticated HTTP client. The trade result displays the server's
 persisted quantity, execution price, gross amount, fee, and execution time.
-See the [trading endpoint reference](api.md#12-execute-trade).
+See the [trading endpoint reference](api.md#game-data-integration).
 
 The activity-scoped trading ViewModel retains one unresolved request across
 navigation and configuration changes. While execution is unconfirmed, new
@@ -126,7 +129,7 @@ successful receipt. The trade request is never repeated to refresh cash.
 #### Android portfolio and transaction history
 
 Home and Portfolio share an activity-scoped snapshot from
-[the portfolio endpoint](api.md#131-get-portfolio). Portfolio refreshes on
+[the portfolio endpoint](api.md#game-data-integration). Portfolio refreshes on
 entry, on demand, and every 30 seconds while its navigation entry is
 resumed. The app displays server valuations and marks stale quotes,
 unavailable values, and failed refreshes. Sell uses the latest known
@@ -173,8 +176,8 @@ from the catalog's stored decimal values.
 Current quotes come from the shared in-memory market quote cache and reach
 Android through the quote WebSocket. Catalog queries read metadata tables
 only and require no provider requests or subscriptions. See the
-[asset catalog endpoints](api.md#11-asset-catalog) and
-[quote stream contract](api.md#6-market-quote-stream).
+[asset catalog endpoints](api.md#game-data-integration) and
+[quote stream contract](api.md#game-data-integration).
 
 ### 3.3 PostgreSQL Database
 
@@ -324,7 +327,7 @@ write. A full queue disconnects that client, which can reconnect to obtain
 a new snapshot. Ktor applies heartbeats, and the session has a separate
 write deadline and access-token deadline. During shutdown the broadcaster
 stops, discards per-session queues, and cancels its sampling job. Ktor
-closes the WebSocket connections. See [API Reference](api.md#6-market-quote-stream)
+closes the WebSocket connections. See [API Reference](api.md#game-data-integration)
 for the wire protocol.
 
 ### Historical equity prices
@@ -357,7 +360,7 @@ failures are retriable by a subsequent request. EOD data can be published
 after session close, so a daily series fetched soon after close may lack the
 latest date until refresh. The authenticated asset history route delegates
 to this application-scoped service. See the
-[API contract](api.md#141-get-asset-price-history) for boundaries, intervals,
+[API contract](api.md#game-data-integration) for boundaries, intervals,
 and TTLs.
 
 Cryptocurrency provider selection remains planned.
@@ -444,7 +447,7 @@ weighted average cost, and the remaining stock purchase allowance. It takes
 decimal values as inputs and has no HTTP, database, or provider dependencies.
 See the [financial precision rules](database.md#financial-precision).
 
-The authenticated [trade endpoint](api.md#12-execute-trade) validates the
+The authenticated [trade endpoint](api.md#game-data-integration) validates the
 HTTP request and passes the JWT subject and trade command to the service.
 It returns the persisted execution. The service uses the existing database
 pool and the same application-scoped caches as market data synchronization.
@@ -505,7 +508,7 @@ verification](database.md#trade-locking-and-idempotency).
 ### 4.3 Portfolio Retrieval
 
 The backend exposes authenticated portfolio retrieval through
-[`GET /portfolio`](api.md#131-get-portfolio). Android integration is implemented.
+[`GET /portfolio`](api.md#game-data-integration). Android integration is implemented.
 
 1. Android requests the active portfolio on screen entry, after a successful
    trade, on manual refresh, and every 30 seconds while the screen is active.
@@ -515,7 +518,7 @@ The backend exposes authenticated portfolio retrieval through
    states under the shared cache lock. Retrieval makes zero provider requests.
 4. The service applies the [portfolio rounding rules](database.md#live-portfolio-arithmetic)
    and produces the valuations described in the
-   [portfolio response contract](api.md#131-get-portfolio).
+   [portfolio response contract](api.md#game-data-integration).
 
 The cache retains last known prices on disconnection and marks them stale.
 During market closure, freshness still depends on age and connection
@@ -552,7 +555,7 @@ portfolio, without a trading-session requirement. The quote cache limits
 coverage, particularly after a restart and for assets outside market
 synchronization. Each backend replica runs its own scheduler. The database
 keeps the first successful insert for each simulation and date.
-See the [portfolio history contract](api.md#142-get-portfolio-history)
+See the [portfolio history contract](api.md#game-data-integration)
 and [snapshot persistence rules](database.md#26-portfolio-snapshots).
 
 [`GET /transactions`](api.md#132-list-transactions) reads the authenticated
@@ -573,7 +576,7 @@ and asset metadata. It loads `1D` by default and also offers `1W`, `1M`,
 and `1Y`. The portfolio screen places Portfolio performance above
 allocation, P&L, and holdings. It loads `1W` by default and also offers
 `1M`, `1Y`, and `ALL`. Both charts use the authenticated
-[history endpoints](api.md#14-historical-data) and the existing token
+[history endpoints](api.md#game-data-integration) and the existing token
 refresh. The app keeps only the selected result for each chart in memory.
 Asset history refreshes on entry, asset or period changes, and user request.
 The portfolio chart also refreshes after a successful trade or replay.

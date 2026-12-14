@@ -65,7 +65,7 @@ internal class ChartHistoryLoader<K, T>(
                     currentCoroutineContext().ensureActive()
                     if (!accepts(key)) return@withLock
                     val temporary = when (failure.problem) {
-                        HistoryProblem.Connection, HistoryProblem.CalendarUnavailable, HistoryProblem.ProviderUnavailable,
+                        HistoryProblem.Connection, HistoryProblem.ProviderUnavailable,
                         HistoryProblem.RateLimited, HistoryProblem.Timeout, HistoryProblem.Busy, HistoryProblem.Service -> true
                         else -> false
                     }

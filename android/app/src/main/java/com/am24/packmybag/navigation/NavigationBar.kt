@@ -33,21 +33,6 @@ fun BottomNavigationBar(
             }
         )
         NavigationBarItem(
-            selected = currentDestination?.hasRoute<Assets>() == true,
-            onClick = { onNavigate(Assets) },
-            icon = {
-                Icon(
-                    painterResource(R.drawable.ic_assets),
-                    contentDescription = null
-                )
-            },
-            label = {
-                Text(
-                    stringResource(R.string.navigation_assets)
-                )
-            }
-        )
-        NavigationBarItem(
             selected = currentDestination?.hasRoute<Portfolio>() == true ||
                 currentDestination?.hasRoute<TransactionHistory>() == true,
             onClick = { onNavigate(Portfolio) },

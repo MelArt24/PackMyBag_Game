@@ -1,5 +1,8 @@
 # PackMyBag - Project Overview & Requirements
 
+> This document describes the legacy simulator. For game requirements, see
+> [GDD](GDD.md). For endpoints currently registered, see [API Reference](api.md).
+
 ## 1. Project Overview
 
 PackMyBag is an Android application that simulates investing in financial markets using virtual USD funds.
@@ -122,7 +125,7 @@ cash and values holdings using the shared quote cache. Stale quotes are
 labeled. If any holding has no usable quote, aggregate values are unavailable
 and cash is still recorded. A missed execution during downtime leaves a gap.
 The backend provides portfolio history through an authenticated REST
-endpoint. See the [history contracts](api.md#14-historical-data).
+endpoint. See the [history contracts](api.md#game-data-integration).
 
 ## 5. Achievements & Progression
 

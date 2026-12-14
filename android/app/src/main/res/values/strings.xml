@@ -143,13 +143,6 @@
     <string name="asset_catalog_session_expired">Your session has expired. Sign in again.</string>
     <string name="asset_catalog_error">Unable to load asset data.</string>
     <string name="asset_listing">%1$s · %2$s</string>
-    <string name="asset_quotes_not_live">Live quotes are not currently available.</string>
-    <string name="asset_quote_unavailable">Quote unavailable</string>
-    <string name="asset_quote_stale">Last known quote · Stale</string>
-    <string name="asset_quote_fresh">Fresh quote</string>
-    <string name="asset_session_open">Market open</string>
-    <string name="asset_session_closed">Market closed · Trading unavailable</string>
-    <string name="asset_session_unavailable">Trading session unavailable</string>
     <string name="asset_trading_unavailable">Trading unavailable</string>
     <string name="asset_catalog_metadata">Asset information</string>
     <string name="asset_market_code">Market</string>
@@ -187,10 +180,7 @@
     <string name="trade_numeric_overflow">This trade exceeds the supported financial limits.</string>
     <string name="trade_insufficient_cash">There is not enough available cash for this purchase.</string>
     <string name="trade_insufficient_holdings">There are not enough units held to complete this sale.</string>
-    <string name="trade_purchase_allowance_exceeded">This purchase exceeds the remaining allowance for this session.</string>
     <string name="trade_quote_unavailable">A fresh execution quote is unavailable.</string>
-    <string name="trade_calendar_unavailable">The market calendar is temporarily unavailable.</string>
-    <string name="trade_liquidity_unavailable">Stock liquidity data is temporarily unavailable.</string>
     <string name="trade_unknown_rejection">The server rejected this trade.</string>
     <string name="portfolio_refresh">Refresh</string>
     <string name="portfolio_loading">Loading portfolio…</string>

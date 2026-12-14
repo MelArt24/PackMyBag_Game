@@ -75,21 +75,6 @@ internal fun calculateTrade(
     }
 }
 
-/** ADTV and cumulative buys are in asset units. The caller supplies the session's buy total. */
-internal fun remainingPurchaseAllowance(
-    averageDailyTradingVolume: BigDecimal,
-    purchasedQuantity: BigDecimal,
-    quantityStep: BigDecimal,
-): BigDecimal {
-    if (averageDailyTradingVolume.signum() < 0 || purchasedQuantity.signum() < 0) {
-        reject(TradeFailure.INVALID_LIQUIDITY_DATA)
-    }
-    val step = validateStep(quantityStep)
-    val remaining = averageDailyTradingVolume.movePointLeft(2).subtract(purchasedQuantity)
-        .max(BigDecimal.ZERO).min(maxQuantity)
-    return remaining.divide(step, 0, RoundingMode.DOWN).multiply(step)
-}
-
 private fun validateStep(quantityStep: BigDecimal): BigDecimal {
     if (quantityStep.signum() <= 0) reject(TradeFailure.INVALID_QUANTITY_STEP)
     return quantityStep.fit(28, QUANTITY_SCALE, invalidInternalInput = true)

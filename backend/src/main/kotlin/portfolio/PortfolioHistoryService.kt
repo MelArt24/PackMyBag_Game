@@ -1,13 +1,17 @@
 package com.am24.portfolio
 
-import com.am24.marketdata.quotes.MarketQuoteCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.math.BigDecimal
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.util.UUID
+
+private val historicalSnapshotZone = ZoneId.of("Europe/Kyiv")
+
+private fun snapshotDate(at: Instant): LocalDate = at.atZone(historicalSnapshotZone).toLocalDate()
 
 internal enum class PortfolioHistoryPeriod(val wireValue: String) {
     WEEK("1W"),
@@ -63,14 +67,13 @@ internal data class PortfolioHistoryPoint(
 
 internal class PortfolioHistoryService(
     private val readActiveHistory: (UUID, PortfolioHistoryPeriod, (PortfolioState) -> Portfolio) -> PortfolioHistoryRead?,
-    private val quoteCache: MarketQuoteCache,
+    private val currentPrices: (PortfolioState) -> Map<UUID, BigDecimal>,
     private val clock: Clock = Clock.systemUTC(),
 ) {
     suspend fun findHistory(userId: UUID, period: PortfolioHistoryPeriod): PortfolioHistory? {
         val history = withContext(Dispatchers.IO) {
             readActiveHistory(userId, period) { state ->
-                val (valuedAt, quotes) = quoteCache.currentQuotes(state.positions.map { it.assetId }, clock)
-                calculatePortfolio(state, quotes, valuedAt)
+                calculatePortfolio(state, currentPrices(state), clock.instant())
             }
         } ?: return null
 

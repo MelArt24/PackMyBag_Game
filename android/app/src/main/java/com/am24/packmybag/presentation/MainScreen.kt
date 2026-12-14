@@ -20,7 +20,6 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.am24.packmybag.R
-import com.am24.packmybag.domain.MarketQuotesState
 import com.am24.packmybag.ui.theme.CodaFontFamily
 import com.am24.packmybag.ui.theme.PackMyBagTheme
 import com.am24.packmybag.ui.theme.lightBlue
@@ -31,7 +30,6 @@ internal fun MainScreen(
     onNavigateToAsset: (String) -> Unit,
     state: PortfolioUiState = PortfolioUiState(),
     modifier: Modifier = Modifier,
-    quotes: MarketQuotesState = MarketQuotesState(),
 ) {
     val portfolio = state.portfolio
     var selectedNews by rememberSaveable { mutableStateOf<Int?>(null) }
@@ -90,7 +88,7 @@ internal fun MainScreen(
             if (portfolio?.holdings?.isEmpty() == true) Text(stringResource(R.string.portfolio_empty))
         }
         items(portfolio?.holdings.orEmpty().take(3), key = { it.assetId }) { holding ->
-            HoldingRow(holding, portfolio?.totalValueUsd, quotes) { onNavigateToAsset(holding.assetId) }
+            HoldingRow(holding, portfolio?.totalValueUsd) { onNavigateToAsset(holding.assetId) }
         }
         item {
             Column(

@@ -51,68 +51,6 @@ If the server starts successfully, you'll see the following output:
 2024-12-04 14:32:45.682 [main] INFO  Application - Responding at http://0.0.0.0:8080
 ```
 
-## Fetch a Tiingo Quote Locally
-
-From the backend directory, run the following in PowerShell. The prompt masks
-the token and the task prints the result of `TiingoClient.getQuote("AAPL")`.
-
-```powershell
-$tiingoToken = Read-Host "Tiingo API token" -AsSecureString
-$env:TIINGO_API_TOKEN = [System.Net.NetworkCredential]::new("", $tiingoToken).Password
-try {
-    .\gradlew.bat tiingoQuote
-} finally {
-    Remove-Item Env:TIINGO_API_TOKEN
-    $tiingoToken.Dispose()
-}
-```
-
-The task runs a standalone JVM entry point and requires only the Tiingo
-token. It fetches a live quote and counts toward the Tiingo API quota.
-
-## Refresh and Verify a Stored AAPL Quote
-
-Use a PostgreSQL database with the current schema and the
-`database/seeds/stocks.sql` seed applied. In your SQL client, find the
-NASDAQ listing's UUID.
-
-```sql
-SELECT id
-FROM assets
-WHERE type_code = 'STOCK' AND market_code = 'NASDAQ'
-  AND ticker = 'AAPL' AND is_active;
-```
-
-From the backend directory, run the following in a dedicated PowerShell
-session. Use a JDBC URL with the connection options for your database
-and supply the username and password separately.
-
-```powershell
-$assetId = Read-Host "AAPL asset UUID"
-$env:DB_JDBC_URL = Read-Host "JDBC URL without credentials"
-$env:DB_USERNAME = Read-Host "Database username"
-$dbPassword = Read-Host "Database password" -AsSecureString
-$tiingoToken = Read-Host "Tiingo API token" -AsSecureString
-try {
-    $env:DB_PASSWORD = [System.Net.NetworkCredential]::new("", $dbPassword).Password
-    $env:TIINGO_API_TOKEN = [System.Net.NetworkCredential]::new("", $tiingoToken).Password
-    .\gradlew.bat refreshStockQuote "--args=$assetId"
-} finally {
-    Remove-Item Env:DB_JDBC_URL, Env:DB_USERNAME, Env:DB_PASSWORD, Env:TIINGO_API_TOKEN
-    $dbPassword.Dispose()
-    $tiingoToken.Dispose()
-}
-```
-
-The task prints `STORED` or `NOT_NEWER`. Check the stored row in the same
-database, replacing the placeholder with the UUID from the first query.
-
-```sql
-SELECT asset_id, price_usd, day_change_pct, change_basis, quoted_at, source, updated_at
-FROM asset_quotes
-WHERE asset_id = '<AAPL asset UUID>'::uuid;
-```
-
 ## API Documentation
 
 See the [API Reference](../docs/api.md) for endpoint definitions, request and

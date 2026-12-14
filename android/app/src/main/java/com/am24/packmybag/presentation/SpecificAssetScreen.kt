@@ -42,7 +42,6 @@ import com.am24.packmybag.R
 import com.am24.packmybag.data.trading.TradeSide
 import com.am24.packmybag.data.trading.TradeState
 import com.am24.packmybag.domain.CatalogAsset
-import com.am24.packmybag.domain.TradingSessionStatus
 import com.am24.packmybag.presentation.elements.DollarLoadingIndicator
 import com.am24.packmybag.ui.theme.CodaFontFamily
 import com.am24.packmybag.ui.theme.buttonGreen
@@ -54,7 +53,7 @@ import java.math.BigDecimal
 
 @Composable
 internal fun SpecificAssetScreen(
-    state: AssetLoad<QuotedAsset?>,
+    state: AssetLoad<CatalogAsset?>,
     assetId: String,
     cashBalance: BigDecimal?,
     trade: TradeState?,
@@ -67,6 +66,7 @@ internal fun SpecificAssetScreen(
     onNavigateBack: () -> Unit,
     priceHistory: @Composable () -> Unit,
     modifier: Modifier = Modifier,
+    currentPriceUsd: BigDecimal? = null,
 ) {
     val asset = (state as? AssetLoad.Ready)?.value
     var tradeSide by rememberSaveable { mutableStateOf<TradeSide?>(null) }
@@ -101,9 +101,9 @@ internal fun SpecificAssetScreen(
                     if (state.value == null) {
                         Text(stringResource(R.string.asset_catalog_not_found))
                     } else {
-                        AssetQuoteHeader(state.value)
+                        AssetHeader(state.value, currentPriceUsd)
                         priceHistory()
-                        AssetMetadataCard(state.value.asset)
+                        AssetMetadataCard(state.value)
                     }
                 }
             }
@@ -111,7 +111,7 @@ internal fun SpecificAssetScreen(
                 TradeFeedback(trade, onRetryTrade, { onDismissTrade(trade.request.clientRequestId) })
             }
         }
-        if (asset != null) AssetTradeBar(enabled = asset.canTrade && !tradeBlocked, onTrade = {
+        if (asset != null) AssetTradeBar(enabled = currentPriceUsd?.signum() == 1 && !tradeBlocked, onTrade = {
             tradeSide = it
             if (it == TradeSide.SELL) onRefreshHoldings()
         })
@@ -119,18 +119,17 @@ internal fun SpecificAssetScreen(
     val side = tradeSide
     if (asset != null && side != null) {
         TradeDialog(
-            asset, side, cashBalance, tradeBlocked, portfolio, onRefreshHoldings,
+            asset, currentPriceUsd, side, cashBalance, tradeBlocked, portfolio, onRefreshHoldings,
             onDismiss = { tradeSide = null },
             onConfirm = { input ->
-                if (onSubmitTrade(asset.asset, side, input)) tradeSide = null
+                if (onSubmitTrade(asset, side, input)) tradeSide = null
             },
         )
     }
 }
 
 @Composable
-private fun AssetQuoteHeader(row: QuotedAsset) {
-    val quote = row.quote
+private fun AssetHeader(asset: CatalogAsset, currentPriceUsd: BigDecimal?) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -138,9 +137,9 @@ private fun AssetQuoteHeader(row: QuotedAsset) {
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Column(Modifier.weight(1f)) {
-                Text(row.asset.ticker, fontFamily = CodaFontFamily, fontSize = 32.sp)
+                Text(asset.ticker, fontFamily = CodaFontFamily, fontSize = 32.sp)
                 Text(
-                    row.asset.name,
+                    asset.name,
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -149,39 +148,10 @@ private fun AssetQuoteHeader(row: QuotedAsset) {
                 Modifier.size(56.dp).background(lightBlue.copy(alpha = 0.12f), RoundedCornerShape(16.dp)),
                 contentAlignment = Alignment.Center
             ) {
-                Text(row.asset.ticker.take(2), color = lightBlue, fontWeight = FontWeight.Bold)
+                Text(asset.ticker.take(2), color = lightBlue, fontWeight = FontWeight.Bold)
             }
         }
-        Spacer(Modifier.height(8.dp))
-        quote?.priceUsd?.let {
-            Text(formatUsd(it), fontSize = 36.sp, fontWeight = FontWeight.SemiBold)
-        }
-        quote?.dayChangePct?.let {
-            val color = changeColor(it)
-            Text(
-                formatChange(it),
-                color = color,
-                style = MaterialTheme.typography.titleSmall,
-                modifier = Modifier.background(color.copy(alpha = 0.12f), RoundedCornerShape(8.dp))
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
-            )
-        }
-        Text(stringResource(row.quoteLabel), style = MaterialTheme.typography.bodySmall)
-        if (!row.synchronized) {
-            Text(stringResource(R.string.asset_quotes_not_live), style = MaterialTheme.typography.bodySmall)
-        }
-        val session = quote?.tradingSessionStatus?.takeIf { row.synchronized }
-        Text(
-            stringResource(when (session) {
-                TradingSessionStatus.OPEN -> R.string.asset_session_open
-                TradingSessionStatus.CLOSED -> R.string.asset_session_closed
-                else -> R.string.asset_session_unavailable
-            }),
-            style = MaterialTheme.typography.bodySmall
-        )
-        if (!row.canTrade && session != TradingSessionStatus.CLOSED) {
-            Text(stringResource(R.string.asset_trading_unavailable), style = MaterialTheme.typography.bodySmall)
-        }
+        currentPriceUsd?.let { Text(formatUsd(it), fontSize = 36.sp, fontWeight = FontWeight.SemiBold) }
     }
 }
 

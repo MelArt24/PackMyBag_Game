@@ -1,9 +1,7 @@
 package com.am24.progression
 
-import com.am24.assets.CatalogAsset
 import com.am24.portfolio.ValuationStatus
 import com.am24.progression.AchievementCode.*
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -21,12 +19,9 @@ import kotlin.test.assertTrue
 class AchievementEngineTest {
     private val user = UUID.randomUUID()
     private val now = Instant.parse("2026-12-09T12:00:00Z")
-    private val asset = CatalogAsset(UUID.randomUUID(), "STOCK", "AAPL", "Apple", "NASDAQ", "USD",
-        "SHARE", "0.001".toBigDecimal())
-    private val event = ProgressionEvent("ASSET_HISTORY_VIEWED", asset.id, "1Y")
     private val store = FakeStore()
     private var active = valuation("100") to now
-    private val engine = AchievementEngine(store, { active }, { id -> asset.takeIf { it.id == id } },
+    private val engine = AchievementEngine(store, { active },
         Clock.fixed(now, UTC))
 
     @Test
@@ -63,73 +58,6 @@ class AchievementEngineTest {
     }
 
     @Test
-    fun eventValidatesPayloadAndAssetBeforeAwarding() = runBlocking {
-        val invalid = listOf(
-            event.copy(type = "LONG_VIEW") to ProgressionEventFailure.INVALID_TYPE,
-            event.copy(period = "1M") to ProgressionEventFailure.INVALID_PERIOD,
-            event.copy(assetId = UUID.randomUUID()) to ProgressionEventFailure.ASSET_NOT_FOUND,
-        )
-        for ((payload, reason) in invalid) {
-            assertEquals(reason, assertFailsWith<InvalidProgressionEvent> { engine.handleEvent(user, payload) }.reason)
-        }
-        val unsupported = AchievementEngine(store, { null }, { asset.copy(typeCode = "ETF") })
-        assertEquals(ProgressionEventFailure.UNSUPPORTED_ASSET,
-            assertFailsWith<InvalidProgressionEvent> { unsupported.handleEvent(user, event) }.reason)
-        assertTrue(store.unlockedCodes().isEmpty())
-
-        val first = engine.handleEvent(user, event)
-        assertEquals(listOf(LONG_VIEW.name), first.newlyUnlockedAchievements.map { it.code })
-        assertEquals(20, first.account.progress.totalXp)
-        val duplicate = engine.handleEvent(user, event)
-        assertEquals(emptyList(), duplicate.newlyUnlockedAchievements)
-        assertEquals(first.account, duplicate.account)
-    }
-
-    @Test
-    fun inactiveRewardIsSkippedAndPreviouslyUnlockedRewardRemains() = runBlocking {
-        store.inactive = setOf(LONG_VIEW)
-        assertTrue(engine.handleEvent(user, event).newlyUnlockedAchievements.isEmpty())
-        assertEquals(0, store.readProgression(user).progress.totalXp)
-        store.inactive = emptySet()
-        engine.handleEvent(user, event)
-        store.inactive = setOf(LONG_VIEW)
-        assertEquals(setOf(LONG_VIEW.name), store.unlockedCodes())
-        assertEquals(20, store.readProgression(user).progress.totalXp)
-    }
-
-    @Test
-    fun concurrentLongViewSubmissionsReturnOneUnlockAndCurrentXp() = runBlocking {
-        val start = CompletableDeferred<Unit>()
-        val submissions = List(8) {
-            async(Dispatchers.Default) {
-                start.await()
-                engine.handleEvent(user, event)
-            }
-        }
-        start.complete(Unit)
-        val results = submissions.awaitAll()
-        assertEquals(listOf(LONG_VIEW.name), results.flatMap { it.newlyUnlockedAchievements }.map { it.code })
-        for (result in results) {
-            assertEquals(20, result.account.progress.totalXp)
-            assertEquals(1, result.account.unlockedAchievements)
-        }
-    }
-
-    @Test
-    fun concurrentRefreshAndEventsAwardEachCodeOnce() = runBlocking {
-        store.runs = listOf(List(50) { "BUY" })
-        active = valuation("125") to now
-        val start = CompletableDeferred<Unit>()
-        val refreshes = List(8) { async(Dispatchers.Default) { start.await(); engine.refresh(user) } }
-        val events = List(8) { async(Dispatchers.Default) { start.await(); engine.handleEvent(user, event) } }
-        start.complete(Unit)
-        refreshes.awaitAll()
-        assertEquals(1, events.awaitAll().sumOf { it.newlyUnlockedAchievements.size })
-        assertEquals(1240, store.readProgression(user).progress.totalXp)
-        assertEquals(8, store.unlockedCodes().size)
-    }
-
-    @Test
     fun failedAwardSurfacesToExplicitRefreshAndCanBeRecovered() = runBlocking {
         store.runs = listOf(listOf("BUY", "SELL"))
         store.failBeforeCommit = true
@@ -138,6 +66,14 @@ class AchievementEngineTest {
         assertTrue(store.unlockedCodes().isEmpty())
         store.failBeforeCommit = false
         assertEquals(120, engine.refresh(user).progress.totalXp)
+    }
+
+    @Test
+    fun concurrentRefreshesAwardEachCodeOnce() = runBlocking {
+        store.runs = listOf(listOf("BUY", "SELL"))
+        val results = List(8) { async(Dispatchers.Default) { engine.refresh(user) } }.awaitAll()
+        assertTrue(results.all { it.progress.totalXp == 120 })
+        assertEquals(setOf(ACCOUNT_OPENED.name, FIRST_STEPS.name, FIRST_SALE.name), store.unlockedCodes())
     }
 
     private class FakeStore : ProgressionStore {

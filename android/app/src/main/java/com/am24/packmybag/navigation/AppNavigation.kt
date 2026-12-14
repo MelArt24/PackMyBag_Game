@@ -13,14 +13,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.res.stringResource
-import androidx.lifecycle.compose.currentStateAsState
 import com.am24.packmybag.R
-import com.am24.packmybag.presentation.AssetLoad
 import com.am24.packmybag.presentation.progression.ProgressionUiState
 import com.am24.packmybag.presentation.progression.ProgressionViewModel
-import com.am24.packmybag.presentation.progression.canReportYearHistory
-import com.am24.packmybag.presentation.progression.canRetryEvent
-import com.am24.packmybag.presentation.progression.message
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
@@ -32,7 +27,6 @@ import androidx.navigation.toRoute
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import com.am24.packmybag.domain.AssetCatalogRepository
-import com.am24.packmybag.domain.MarketQuotesState
 import com.am24.packmybag.domain.PortfolioProblem
 import com.am24.packmybag.domain.AssetPeriod
 import com.am24.packmybag.domain.PortfolioPeriod
@@ -42,11 +36,7 @@ import com.am24.packmybag.presentation.history.HistoricalLineChart
 import com.am24.packmybag.presentation.history.kyivDate
 import com.am24.packmybag.presentation.history.toChart
 import java.time.Instant
-import com.am24.packmybag.presentation.AssetCatalogViewModel
-import com.am24.packmybag.presentation.AssetCategory
 import com.am24.packmybag.presentation.AssetDetailsViewModel
-import com.am24.packmybag.presentation.AssetsScreen
-import com.am24.packmybag.presentation.AssetsTypeScreen
 import com.am24.packmybag.presentation.SpecificAssetScreen
 import com.am24.packmybag.presentation.MainScreen
 import com.am24.packmybag.presentation.MilestonesScreen
@@ -69,12 +59,6 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 object Main
-
-@Serializable
-object Assets
-
-@Serializable
-data class AssetsType(val category: String, val search: String = "")
 
 @Serializable
 data class SpecificAsset(val id: String)
@@ -106,7 +90,6 @@ internal fun AppNavigation(
     owner: PortfolioScope,
     session: StateFlow<String?>,
     catalog: AssetCatalogRepository,
-    quotes: StateFlow<MarketQuotesState>,
     trading: TradingViewModel,
     investments: InvestmentState,
     cashBalance: BigDecimal,
@@ -132,44 +115,17 @@ internal fun AppNavigation(
     ) {
         composable<Main> {
             val portfolio = investmentState.takeIf { it.owner == owner }?.portfolio ?: PortfolioUiState()
-            val marketQuotes by quotes.collectAsStateWithLifecycle()
             LaunchedEffect(owner) { investments.refreshPortfolio(owner) }
             MainScreen(
                 state = portfolio,
-                quotes = marketQuotes,
                 onNavigateToPortfolio = { onNavigate(Portfolio) },
                 onNavigateToAsset = { navController.navigate(SpecificAsset(it)) },
-            )
-        }
-        composable<Assets> {
-            AssetsScreen(
-                onNavigateToAssetsTypeScreen = { category ->
-                    navController.navigate(AssetsType(category))
-                }
-            )
-        }
-        composable<AssetsType> { backStackEntry ->
-            val route = backStackEntry.toRoute<AssetsType>()
-            val category = AssetCategory.entries.first { it.name.equals(route.category, ignoreCase = true) }
-            val model = viewModel<AssetCatalogViewModel>(factory = viewModelFactory {
-                initializer { AssetCatalogViewModel(sessionId, session, category.code, route.search, catalog, quotes) }
-            })
-            val state by model.state.collectAsStateWithLifecycle()
-            val search by model.search.collectAsStateWithLifecycle()
-            AssetsTypeScreen(
-                category = category,
-                state = state,
-                search = search,
-                onSearch = model::updateSearch,
-                onRetry = model::retry,
-                onNavigateToAssetsScreen = { navController.popBackStack() },
-                onNavigateToSpecificAssetScreen = { id -> navController.navigate(SpecificAsset(id.toString())) }
             )
         }
         composable<SpecificAsset> { backStackEntry ->
             val route = backStackEntry.toRoute<SpecificAsset>()
             val model = viewModel<AssetDetailsViewModel>(factory = viewModelFactory {
-                initializer { AssetDetailsViewModel(sessionId, session, UUID.fromString(route.id), catalog, quotes) }
+                initializer { AssetDetailsViewModel(sessionId, session, UUID.fromString(route.id), catalog) }
             })
             val state by model.state.collectAsStateWithLifecycle()
             val trade by trading.state.collectAsStateWithLifecycle()
@@ -179,20 +135,6 @@ internal fun AppNavigation(
             val chartState by investments.assetChart.state.collectAsStateWithLifecycle()
             val chart = chartState.forKey(request)
             val chartData = remember(chart.data) { chart.data?.toChart() }
-            val asset = (state as? AssetLoad.Ready)?.value?.asset
-            var plotVisible by remember(request, chartData) { mutableStateOf(false) }
-            val entryState by backStackEntry.lifecycle.currentStateAsState()
-            val eligible = canReportYearHistory(request, chart, asset, chartData, plotVisible)
-            val stillDisplayed by rememberUpdatedState {
-                backStackEntry.lifecycle.currentState == Lifecycle.State.RESUMED &&
-                    navController.currentBackStackEntry == backStackEntry &&
-                    canReportYearHistory(request, investments.assetChart.state.value, asset, chartData, plotVisible)
-            }
-            LaunchedEffect(request, eligible, entryState, accountProgression.eventInFlight) {
-                if (eligible && !accountProgression.eventInFlight && entryState == Lifecycle.State.RESUMED) {
-                    progression.yearHistoryDisplayed(sessionId, route.id, stillDisplayed = { stillDisplayed() })
-                }
-            }
             LaunchedEffect(backStackEntry, request) {
                 backStackEntry.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                     investments.syncOwner()
@@ -212,23 +154,7 @@ internal fun AppNavigation(
                         problem = chart.problem,
                         retryAt = chart.retryAt,
                         onRefresh = { investments.assetChart.refresh(request) },
-                        onPlotVisible = if (period == AssetPeriod.YEAR) {
-                            { visible -> plotVisible = visible }
-                        } else null,
                     )
-                    val eventProblem = accountProgression.eventProblem
-                    if (period == AssetPeriod.YEAR && accountProgression.eventAsset == route.id && eventProblem != null) {
-                        Text(
-                            stringResource(R.string.progression_event_failed, stringResource(eventProblem.message())),
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                        if (eligible && eventProblem.canRetryEvent) {
-                            TextButton(
-                                enabled = !accountProgression.eventInFlight,
-                                onClick = { progression.yearHistoryDisplayed(sessionId, route.id, retry = true) { stillDisplayed() } },
-                            ) { Text(stringResource(R.string.progression_event_retry)) }
-                        }
-                    }
                 },
                 state = state,
                 assetId = route.id,
@@ -250,7 +176,6 @@ internal fun AppNavigation(
         }
         composable<Portfolio> { entry ->
             val portfolio = investmentState.takeIf { it.owner == owner }?.portfolio ?: PortfolioUiState()
-            val marketQuotes by quotes.collectAsStateWithLifecycle()
             LaunchedEffect(entry, owner) {
                 entry.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                     while (isActive) {
@@ -296,7 +221,6 @@ internal fun AppNavigation(
                     }
                 },
                 state = portfolio,
-                quotes = marketQuotes,
                 onRefresh = {
                     investments.refreshPortfolio(owner)
                     investments.portfolioChart.refresh(request)

@@ -143,7 +143,6 @@ class HistoricalDataTest {
             "INVALID_PERIOD" to HistoryProblem.InvalidPeriod,
             "ASSET_NOT_FOUND" to HistoryProblem.AssetNotFound,
             "UNSUPPORTED_ASSET" to HistoryProblem.UnsupportedAsset,
-            "CALENDAR_UNAVAILABLE" to HistoryProblem.CalendarUnavailable,
             "HISTORY_PROVIDER_UNAVAILABLE" to HistoryProblem.ProviderUnavailable,
             "HISTORY_RATE_LIMITED" to HistoryProblem.RateLimited,
             "HISTORY_TIMEOUT" to HistoryProblem.Timeout,

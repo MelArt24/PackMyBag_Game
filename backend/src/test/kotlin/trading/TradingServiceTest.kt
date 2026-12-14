@@ -1,11 +1,5 @@
 package com.am24.trading
 
-import com.am24.marketdata.MarketDataSource
-import com.am24.marketdata.MarketPriceUpdate
-import com.am24.marketdata.liquidity.StockLiquidityCache
-import com.am24.marketdata.liquidity.StockLiquidityLimit
-import com.am24.marketdata.quotes.MarketQuoteCache
-import com.am24.marketdata.quotes.QuoteFreshnessPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import java.lang.reflect.Proxy
@@ -16,7 +10,6 @@ import java.sql.ResultSet
 import java.sql.SQLException
 import java.time.Clock
 import java.time.Instant
-import java.time.LocalDate
 import java.time.ZoneOffset.UTC
 import java.util.UUID
 import javax.sql.DataSource
@@ -59,9 +52,9 @@ class TradingServiceTest {
     }
 
     @Test
-    fun `fractional partial sale credits rounded proceeds and preserves acquisition cost without ADTV`() {
+    fun `fractional partial sale credits rounded proceeds and preserves acquisition cost`() {
         val fixture = Fixture(
-            side = TradeSide.SELL, holding = sellHolding, liquidityDate = null, price = "200.05",
+            side = TradeSide.SELL, holding = sellHolding, price = "200.05",
         )
         val result = fixture.execute()
         assertFalse(result.replayed)
@@ -101,21 +94,19 @@ class TradingServiceTest {
     }
 
     @Test
-    fun `new sales require an active simulation open market and fresh quote`() {
+    fun `new sales require an active simulation and a price`() {
         Fixture(side = TradeSide.SELL, holding = sellHolding, archived = true)
             .reject(TradeFailure.SIMULATION_INACTIVE)
-        Fixture(side = TradeSide.SELL, holding = sellHolding, now = Instant.parse("2026-11-27T18:00:00Z"))
-            .reject(TradeFailure.MARKET_CLOSED)
-        Fixture(side = TradeSide.SELL, holding = sellHolding, quoteAgeSeconds = 121)
+        Fixture(side = TradeSide.SELL, holding = sellHolding, price = null)
             .reject(TradeFailure.QUOTE_UNAVAILABLE)
     }
 
     @Test
-    fun `replays stored sales after market close and archival without financial writes`() {
+    fun `replays stored sales after archival without financial writes`() {
         for (archived in listOf(false, true)) {
             val fixture = Fixture(
                 side = TradeSide.SELL, previousExecution = true, archived = archived,
-                now = Instant.parse("2026-11-27T18:00:00Z"), quoteAgeSeconds = null, liquidityDate = null,
+                now = Instant.parse("2026-11-27T18:00:00Z"), price = null,
             )
             val result = fixture.execute(fixture.command.copy(quantity = BigDecimal("0.12500")))
             assertTrue(result.replayed)
@@ -189,23 +180,6 @@ class TradingServiceTest {
     }
 
     @Test
-    fun `checks session allowance across all user runs and includes the exact boundary`() {
-        val fixture = Fixture(purchased = "9.875")
-        fixture.execute()
-        val query = fixture.jdbc.sql.single { "SUM(t.quantity)" in it }
-        assertTrue("JOIN simulation_runs s ON s.id = t.simulation_id" in query)
-        assertTrue("s.user_id = ? AND t.asset_id = ? AND t.side = 'BUY'" in query)
-        assertTrue("t.executed_at >= ? AND t.executed_at < ?" in query)
-        assertFalse("ended_at" in query)
-        assertEquals(mapOf<Int, Any?>(
-            1 to fixture.userId, 2 to fixture.command.assetId,
-            3 to Instant.parse("2026-11-27T14:30:00Z").atOffset(UTC),
-            4 to Instant.parse("2026-11-27T18:00:00Z").atOffset(UTC),
-        ), fixture.jdbc.parameters("SELECT COALESCE"))
-        Fixture(purchased = "9.876").reject(TradeFailure.PURCHASE_ALLOWANCE_EXCEEDED)
-    }
-
-    @Test
     fun `rejects invalid orders before any financial write`() {
         Fixture(cash = "24.99").reject(TradeFailure.INSUFFICIENT_CASH)
         Fixture(step = "0.01").reject(TradeFailure.QUANTITY_STEP_MISMATCH)
@@ -215,21 +189,11 @@ class TradingServiceTest {
     }
 
     @Test
-    fun `rejects closed or unknown session and unavailable market data`() {
-        Fixture(now = Instant.parse("2026-11-27T18:00:00Z")).reject(TradeFailure.MARKET_CLOSED)
-        Fixture(now = Instant.parse("2028-01-03T15:00:00Z")).reject(TradeFailure.CALENDAR_UNAVAILABLE)
-        Fixture(quoteAgeSeconds = 121).reject(TradeFailure.QUOTE_UNAVAILABLE)
-        Fixture(quoteAgeSeconds = null).reject(TradeFailure.QUOTE_UNAVAILABLE)
-        Fixture(liquidityDate = null).reject(TradeFailure.LIQUIDITY_UNAVAILABLE)
-        Fixture(liquidityDate = LocalDate.parse("2026-11-25")).reject(TradeFailure.LIQUIDITY_UNAVAILABLE)
-    }
-
-    @Test
     fun `replays original execution with numeric quantity equality and no market checks`() {
         for (fixture in listOf(
             Fixture(previousExecution = true),
-            Fixture(previousExecution = true, archived = true, cash = "0", assetType = null, quoteAgeSeconds = null),
-            Fixture(previousExecution = true, now = Instant.parse("2026-11-27T18:00:00Z"), liquidityDate = null),
+            Fixture(previousExecution = true, archived = true, cash = "0", assetType = null, price = null),
+            Fixture(previousExecution = true, now = Instant.parse("2026-11-27T18:00:00Z")),
         )) {
             val result = fixture.execute(fixture.command.copy(quantity = BigDecimal("0.12500")))
             assertTrue(result.replayed)
@@ -283,10 +247,7 @@ class TradingServiceTest {
         val now: Instant = Instant.parse("2026-11-27T15:00:00Z"),
         cash: String = "500.00",
         step: String = "0.001",
-        val price: String = "200",
-        quoteAgeSeconds: Long? = 1,
-        liquidityDate: LocalDate? = LocalDate.parse("2026-11-27"),
-        purchased: String = "0",
+        val price: String? = "200",
         holding: Map<String, Any?>? = null,
         previousExecution: Boolean = false,
         archived: Boolean = false,
@@ -301,17 +262,6 @@ class TradingServiceTest {
         val command = TradeCommand(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
             side, BigDecimal("0.125"))
         private val clock = Clock.fixed(now, UTC)
-        private val quotes = MarketQuoteCache(QuoteFreshnessPolicy(clock = clock)).apply {
-            setConnected(true)
-            quoteAgeSeconds?.let { update(command.assetId,
-                MarketPriceUpdate("AAPL", BigDecimal(price), now.minusSeconds(it), MarketDataSource.TIINGO)) }
-        }
-        private val liquidity = StockLiquidityCache(clock).apply {
-            liquidityDate?.let { store(command.assetId, StockLiquidityLimit(
-                BigDecimal("1000"), BigDecimal("10"), it, it.minusDays(30), it.minusDays(1), now,
-            )) }
-        }
-
         val jdbc = TradingJdbc { sql, parameters ->
             when {
                 sql.startsWith("SELECT user_id") -> if (simulationExists) mapOf(
@@ -330,7 +280,6 @@ class TradingServiceTest {
                     "quantity_step" to BigDecimal(step),
                 ) }
                 "FROM holdings" in sql -> holding
-                sql.startsWith("SELECT COALESCE") -> mapOf("purchased" to BigDecimal(purchased))
                 sql.startsWith("INSERT INTO transactions") -> {
                     writeFailure?.let { throw it }
                     executionRow(parameters)
@@ -338,7 +287,7 @@ class TradingServiceTest {
                 else -> error("Unexpected query: $sql")
             }
         }
-        private val service = TradingService(TradingRepository(jdbc.dataSource), quotes, liquidity, clock,
+        private val service = TradingService(TradingRepository(jdbc.dataSource), { _, _ -> price?.toBigDecimal() }, clock,
             onCommitted = onCommitted)
 
         fun execute(command: TradeCommand = this.command, userId: UUID = this.userId): TradeExecution =

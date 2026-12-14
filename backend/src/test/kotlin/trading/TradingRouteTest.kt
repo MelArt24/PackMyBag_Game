@@ -135,10 +135,9 @@ class TradingRouteTest {
             HttpStatusCode.UnprocessableEntity to listOf(
                 TradeFailure.UNSUPPORTED_ASSET, TradeFailure.ZERO_GROSS_AMOUNT, TradeFailure.NUMERIC_OVERFLOW,
                 TradeFailure.INSUFFICIENT_CASH, TradeFailure.INSUFFICIENT_HOLDINGS,
-                TradeFailure.PURCHASE_ALLOWANCE_EXCEEDED, TradeFailure.MARKET_CLOSED,
             ),
             HttpStatusCode.ServiceUnavailable to listOf(
-                TradeFailure.QUOTE_UNAVAILABLE, TradeFailure.CALENDAR_UNAVAILABLE, TradeFailure.LIQUIDITY_UNAVAILABLE,
+                TradeFailure.QUOTE_UNAVAILABLE,
             ),
         )
         val failures = cases.values.flatten().associateBy { UUID.randomUUID() }
@@ -171,7 +170,6 @@ class TradingRouteTest {
             { throw TradeValidationException(TradeFailure.INVALID_QUANTITY_STEP) },
             { throw TradeValidationException(TradeFailure.INVALID_PRICE) },
             { throw TradeValidationException(TradeFailure.INVALID_FINANCIAL_STATE) },
-            { throw TradeValidationException(TradeFailure.INVALID_LIQUIDITY_DATA) },
             { validateQuantity(BigDecimal.ONE, BigDecimal("0.0000000000001")) },
             { calculateTradeAmounts(BigDecimal.ONE, BigDecimal.ONE, BigDecimal("100000000000000")) },
         ).associateBy { UUID.randomUUID() }

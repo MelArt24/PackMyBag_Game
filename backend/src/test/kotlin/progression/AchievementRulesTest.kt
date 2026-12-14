@@ -1,6 +1,6 @@
 package com.am24.progression
 
-import com.am24.marketdata.quotes.QuoteStatus
+import com.am24.portfolio.QuoteStatus
 import com.am24.portfolio.Portfolio
 import com.am24.portfolio.PortfolioHolding
 import com.am24.portfolio.PortfolioPosition

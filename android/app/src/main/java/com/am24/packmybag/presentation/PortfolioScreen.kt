@@ -30,11 +30,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.am24.packmybag.R
 import com.am24.packmybag.domain.Holding
-import com.am24.packmybag.domain.MarketQuotesState
 import com.am24.packmybag.domain.Portfolio
 import com.am24.packmybag.domain.PortfolioProblem
-import com.am24.packmybag.domain.QuoteStatus
-import com.am24.packmybag.domain.QuoteSyncStatus
 import com.am24.packmybag.domain.ValuationStatus
 import com.am24.packmybag.ui.theme.CodaFontFamily
 import java.math.BigDecimal
@@ -53,7 +50,6 @@ private data class AllocationSlice(val label: String, val color: Color, val shar
 @Composable
 internal fun PortfolioScreen(
     state: PortfolioUiState,
-    quotes: MarketQuotesState,
     onRefresh: () -> Unit,
     onHistory: () -> Unit,
     onNavigateToAsset: (String) -> Unit,
@@ -100,7 +96,7 @@ internal fun PortfolioScreen(
             }
             val holdings = portfolio.holdings.sortedByDescending { it.marketValueUsd }
             items(holdings, key = { it.assetId }) { holding ->
-                HoldingRow(holding, portfolio.totalValueUsd, quotes) { onNavigateToAsset(holding.assetId) }
+                HoldingRow(holding, portfolio.totalValueUsd) { onNavigateToAsset(holding.assetId) }
             }
         }
     }
@@ -223,13 +219,9 @@ private fun formatPortfolioShare(share: BigDecimal?): String {
 internal fun HoldingRow(
     holding: Holding,
     portfolioTotalUsd: BigDecimal?,
-    quotes: MarketQuotesState,
     onClick: () -> Unit,
 ) {
     val share = portfolioShare(holding.marketValueUsd, portfolioTotalUsd)
-    val dayChange = quotes.quotes[holding.assetId]?.takeIf {
-        quotes.synchronization == QuoteSyncStatus.SYNCHRONIZED && it.quoteStatus == QuoteStatus.FRESH
-    }?.dayChangePct
     val money = remember { NumberFormat.getCurrencyInstance(Locale.US) }
     Row(
         modifier = Modifier.fillMaxWidth()
@@ -252,16 +244,6 @@ internal fun HoldingRow(
                     holding.ticker,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    dayChange?.let { String.format(Locale.US, "%+.1f%%", it) }
-                        ?: stringResource(R.string.portfolio_placeholder),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = when (dayChange?.signum()) {
-                        1 -> cashColor
-                        -1 -> Color(0xFFE59A9F)
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                    },
                 )
             }
         }

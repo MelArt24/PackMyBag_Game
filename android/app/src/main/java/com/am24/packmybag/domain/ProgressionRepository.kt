@@ -48,5 +48,4 @@ internal class ProgressionException(val problem: ProgressionProblem) : Exception
 internal interface ProgressionRepository {
     suspend fun profile(sessionId: String): AccountProfile
     suspend fun achievements(sessionId: String): List<Achievement>
-    suspend fun viewYearHistory(sessionId: String, assetId: String): ProgressionEventResult
 }

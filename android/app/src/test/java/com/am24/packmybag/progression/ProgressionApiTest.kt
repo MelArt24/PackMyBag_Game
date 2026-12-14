@@ -54,41 +54,6 @@ class ProgressionApiTest {
         assertEquals(0xFF7BBBE2L, achievementColor("#7bbbe2"))
     }
 
-    @Test
-    fun sendsExactlyTheEventContractAndMapsExplicitUnlocks() = runBlocking {
-        val assetId = "607b2939-a462-4ec6-80b1-77917fcc9ecb"
-        val api = ProgressionApi { _, method, path, body ->
-            assertEquals("POST", method)
-            assertEquals("progression/events", path)
-            assertEquals(
-                Json.parseToJsonElement("""{"type":"ASSET_HISTORY_VIEWED","assetId":"$assetId","period":"1Y"}"""),
-                Json.parseToJsonElement(requireNotNull(body)),
-            )
-            val unlocked = locked.replace("false", "true")
-                .replace("\"unlockedAt\":null", "\"unlockedAt\":\"2026-12-01T09:15:00Z\"")
-            HttpResponse(200, """{"newlyUnlockedAchievements":[$unlocked],"progression":{$numbers}}""")
-        }
-        val result = api.viewYearHistory("session", assetId)
-        assertEquals(Instant.parse("2026-12-01T09:15:00Z"), result.newlyUnlockedAchievements.single().unlockedAt)
-        assertEquals(20L, result.progression.totalXp)
-    }
-
-    @Test
-    fun mapsDocumentedFailuresWithoutExposingServerMessages() = runBlocking {
-        for ((status, problem) in mapOf(
-            400 to ProgressionProblem.InvalidEvent, 401 to ProgressionProblem.SessionExpired,
-            404 to ProgressionProblem.AssetNotFound, 415 to ProgressionProblem.InvalidEvent,
-            422 to ProgressionProblem.UnsupportedAsset, 500 to ProgressionProblem.Service,
-        )) {
-            val api = ProgressionApi { _, _, _, _ -> HttpResponse(status, "internal details") }
-            val failure = runCatching { api.viewYearHistory("session", "asset") }.exceptionOrNull()
-            assertEquals(problem, (failure as ProgressionException).problem)
-        }
-        val api = ProgressionApi { _, _, _, _ -> HttpResponse(200, "null") }
-        assertEquals(ProgressionProblem.MissingProfile,
-            (runCatching { api.profile("session") }.exceptionOrNull() as ProgressionException).problem)
-    }
-
     private val numbers = """"totalXp":20,"level":1,"currentLevelMinXp":0,"nextLevelMinXp":2147500000,
         "xpIntoLevel":20,"xpToNextLevel":80,"xpRequiredForLevel":100,
         "levelProgress":0.2,"unlockedAchievements":1,"totalAchievements":2"""

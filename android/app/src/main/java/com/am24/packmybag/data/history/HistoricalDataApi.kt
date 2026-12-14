@@ -93,7 +93,6 @@ internal class HistoricalDataApi(
                     "INVALID_PERIOD" -> HistoryProblem.InvalidPeriod
                     "ASSET_NOT_FOUND" -> HistoryProblem.AssetNotFound
                     "UNSUPPORTED_ASSET" -> HistoryProblem.UnsupportedAsset
-                    "CALENDAR_UNAVAILABLE" -> HistoryProblem.CalendarUnavailable
                     "HISTORY_PROVIDER_UNAVAILABLE" -> HistoryProblem.ProviderUnavailable
                     "HISTORY_RATE_LIMITED" -> HistoryProblem.RateLimited
                     "HISTORY_TIMEOUT" -> HistoryProblem.Timeout

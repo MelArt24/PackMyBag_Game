@@ -61,7 +61,7 @@ internal interface HistoricalDataRepository {
 }
 
 internal enum class HistoryProblem {
-    InvalidAsset, InvalidPeriod, AssetNotFound, UnsupportedAsset, CalendarUnavailable,
+    InvalidAsset, InvalidPeriod, AssetNotFound, UnsupportedAsset,
     ProviderUnavailable, RateLimited, Timeout, Busy, NoSimulation, SimulationChanged,
     SessionExpired, Connection, Service,
 }

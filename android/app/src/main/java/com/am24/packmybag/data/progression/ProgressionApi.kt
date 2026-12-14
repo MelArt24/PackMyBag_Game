@@ -26,22 +26,13 @@ internal class ProgressionApi(
             json.decodeFromString<CatalogDto>(it).achievements.map(AchievementDto::toDomain)
         }
 
-    override suspend fun viewYearHistory(sessionId: String, assetId: String): ProgressionEventResult =
-        request(sessionId, "progression/events", json.encodeToString(HistoryViewedDto(
-            type = "ASSET_HISTORY_VIEWED", assetId = assetId, period = "1Y",
-        ))) {
-            val dto = json.decodeFromString<EventResultDto>(it)
-            ProgressionEventResult(dto.newlyUnlockedAchievements.map(AchievementDto::toDomain), dto.progression.toDomain())
-        }
-
     private suspend fun <T> request(
         session: String,
         path: String,
-        body: String? = null,
         decode: (String) -> T,
     ): T {
         try {
-            val response = send(session, if (body == null) "GET" else "POST", path, body)
+            val response = send(session, "GET", path, null)
             if (response.status == 200) {
                 if (path == "profile" && (response.body.isBlank() || response.body.trim() == "null")) {
                     throw ProgressionException(ProgressionProblem.MissingProfile)
@@ -49,10 +40,8 @@ internal class ProgressionApi(
                 return decode(response.body)
             }
             throw ProgressionException(when (response.status) {
-                400, 415 -> ProgressionProblem.InvalidEvent
                 401 -> ProgressionProblem.SessionExpired
-                404 -> if (path == "profile") ProgressionProblem.MissingProfile else ProgressionProblem.AssetNotFound
-                422 -> ProgressionProblem.UnsupportedAsset
+                404 -> if (path == "profile") ProgressionProblem.MissingProfile else ProgressionProblem.Service
                 else -> ProgressionProblem.Service
             })
         } catch (failure: AuthException) {
@@ -130,12 +119,3 @@ private data class AchievementDto(
 
 @Serializable
 private data class CatalogDto(val achievements: List<AchievementDto>)
-
-@Serializable
-private data class HistoryViewedDto(val type: String, val assetId: String, val period: String)
-
-@Serializable
-private data class EventResultDto(
-    val newlyUnlockedAchievements: List<AchievementDto>,
-    val progression: ProgressionDto,
-)

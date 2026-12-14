@@ -137,13 +137,8 @@ private fun TradeFailure.httpError(): Pair<HttpStatusCode, String>? = when (this
     TradeFailure.NUMERIC_OVERFLOW -> HttpStatusCode.UnprocessableEntity to "Trade exceeds financial capacity"
     TradeFailure.INSUFFICIENT_CASH -> HttpStatusCode.UnprocessableEntity to "Insufficient cash"
     TradeFailure.INSUFFICIENT_HOLDINGS -> HttpStatusCode.UnprocessableEntity to "Insufficient holdings"
-    TradeFailure.PURCHASE_ALLOWANCE_EXCEEDED -> HttpStatusCode.UnprocessableEntity to "Stock purchase allowance exceeded"
-    TradeFailure.MARKET_CLOSED -> HttpStatusCode.UnprocessableEntity to "Regular trading session is closed"
-    TradeFailure.QUOTE_UNAVAILABLE -> HttpStatusCode.ServiceUnavailable to "Eligible market quote is unavailable"
-    TradeFailure.CALENDAR_UNAVAILABLE -> HttpStatusCode.ServiceUnavailable to "Trading calendar is unavailable"
-    TradeFailure.LIQUIDITY_UNAVAILABLE -> HttpStatusCode.ServiceUnavailable to "Required stock liquidity data is unavailable"
+    TradeFailure.QUOTE_UNAVAILABLE -> HttpStatusCode.ServiceUnavailable to "Market price is unavailable"
     TradeFailure.INVALID_QUANTITY_STEP,
     TradeFailure.INVALID_PRICE,
-    TradeFailure.INVALID_FINANCIAL_STATE,
-    TradeFailure.INVALID_LIQUIDITY_DATA -> null
+    TradeFailure.INVALID_FINANCIAL_STATE -> null
 }

@@ -1,5 +1,8 @@
 # PackMyBag - Database Design
 
+> This document describes the legacy simulator. For game requirements, see
+> [GDD](GDD.md). For endpoints currently registered, see [API Reference](api.md).
+
 ## 1. Overview
 
 PackMyBag uses PostgreSQL hosted on [Neon](https://neon.com/) to store user accounts, investment simulations, assets, transactions, and portfolio history.

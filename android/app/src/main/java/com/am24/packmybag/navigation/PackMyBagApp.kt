@@ -28,18 +28,15 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.am24.packmybag.domain.AssetCatalogRepository
-import com.am24.packmybag.domain.MarketQuotesState
 import com.am24.packmybag.domain.SessionStatus
 import kotlinx.coroutines.flow.StateFlow
 import com.am24.packmybag.R
 import com.am24.packmybag.presentation.progression.AchievementNotificationHost
 import com.am24.packmybag.presentation.progression.ProgressionViewModel
-import com.am24.packmybag.presentation.ChooseSumToInvestScreen
 import com.am24.packmybag.presentation.MilestonesScreen
 import com.am24.packmybag.presentation.ProfileScreen
 import com.am24.packmybag.presentation.SettingsScreen
 import com.am24.packmybag.presentation.progression.ProgressionUiState
-import kotlinx.serialization.Serializable
 import com.am24.packmybag.presentation.TradingViewModel
 import com.am24.packmybag.presentation.InvestmentState
 import com.am24.packmybag.presentation.PortfolioScope
@@ -60,7 +57,6 @@ internal fun PackMyBagApp(
     trading: TradingViewModel,
     investments: InvestmentState,
     catalog: AssetCatalogRepository,
-    quotes: StateFlow<MarketQuotesState>,
     progression: ProgressionViewModel,
 ) {
     val session by auth.session.collectAsStateWithLifecycle()
@@ -73,7 +69,7 @@ internal fun PackMyBagApp(
             DollarLoadingIndicator()
         }
         SessionStatus.SignedOut -> AuthNavigation(auth, ui)
-        SessionStatus.SignedIn -> SimulationGate(simulation, trading, investments, catalog, quotes, progression, ui, auth::signOut)
+        SessionStatus.SignedIn -> SimulationGate(simulation, trading, investments, catalog, progression, ui, auth::signOut)
     }
     if (ui.busy) {
         Dialog(
@@ -94,7 +90,6 @@ private fun SimulationGate(
     trading: TradingViewModel,
     investments: InvestmentState,
     catalog: AssetCatalogRepository,
-    quotes: StateFlow<MarketQuotesState>,
     progression: ProgressionViewModel,
     authState: AuthUiState,
     onSignOut: () -> Unit,
@@ -118,17 +113,15 @@ private fun SimulationGate(
                 }
                 is SimulationStatus.ChooseAmount -> SimulationSetupNavigation(
                     navController = setupNavigation,
-                    selection = status,
                     state = progressionState.takeIf { it.sessionId == current.sessionId } ?: ProgressionUiState(),
                     authState = authState,
                     onSignOut = onSignOut,
-                    onSubmit = { simulation.create(current.sessionId, it) },
                     onRefresh = { progression.refresh(current.sessionId) },
                 )
                 is SimulationStatus.Active -> key(status.simulation.id) {
                     SignedInNavigation(
                         PortfolioScope(current.sessionId, status.simulation.id),
-                        simulation.session, catalog, quotes, trading, investments,
+                        simulation.session, catalog, trading, investments,
                         status.simulation.cashBalanceUsd, authState, onSignOut, progression, appNavigation,
                     )
                 }
@@ -169,35 +162,21 @@ private fun SimulationGate(
     }
 }
 
-@Serializable
-private object SimulationSetup
 
 @Composable
 private fun SimulationSetupNavigation(
     navController: NavHostController,
-    selection: SimulationStatus.ChooseAmount,
     state: ProgressionUiState,
     authState: AuthUiState,
     onSignOut: () -> Unit,
-    onSubmit: (String) -> Unit,
     onRefresh: () -> Unit,
 ) {
-    val currentSelection by rememberUpdatedState(selection)
     val progression by rememberUpdatedState(state)
     val auth by rememberUpdatedState(authState)
-    val submit by rememberUpdatedState(onSubmit)
     val signOut by rememberUpdatedState(onSignOut)
     val refresh by rememberUpdatedState(onRefresh)
     Scaffold { padding ->
-        NavHost(navController, startDestination = SimulationSetup, modifier = Modifier.padding(padding)) {
-            composable<SimulationSetup> {
-                ChooseSumToInvestScreen(
-                    submitting = currentSelection.submitting,
-                    error = currentSelection.problem?.let { simulationProblemText(it) },
-                    onSubmit = { submit(it) },
-                    onOpenProfile = { navController.navigate(Profile) },
-                )
-            }
+        NavHost(navController, startDestination = Profile, modifier = Modifier.padding(padding)) {
             composable<Profile> {
                 LaunchedEffect(Unit) {
                     if (progression.profile == null || progression.profileProblem != null) refresh()
@@ -272,7 +251,6 @@ private fun SignedInNavigation(
     owner: PortfolioScope,
     session: StateFlow<String?>,
     catalog: AssetCatalogRepository,
-    quotes: StateFlow<MarketQuotesState>,
     trading: TradingViewModel,
     investments: InvestmentState,
     cashBalance: BigDecimal,
@@ -304,7 +282,6 @@ private fun SignedInNavigation(
             owner = owner,
             session = session,
             catalog = catalog,
-            quotes = quotes,
             trading = trading,
             investments = investments,
             cashBalance = cashBalance,

@@ -1,7 +1,6 @@
 package com.am24.progression
 
 import com.am24.AccessTokens
-import com.am24.assets.CatalogAsset
 import com.am24.configureSecurity
 import com.am24.configureSerialization
 import com.am24.configureStatusPages
@@ -28,12 +27,8 @@ class ProgressionRoutesTest {
     private val other = UUID.randomUUID()
     private val session = UUID.randomUUID()
     private val createdAt = Instant.parse("2026-12-01T09:00:00.123Z")
-    private val asset = CatalogAsset(UUID.randomUUID(), "STOCK", "AAPL", "Apple", "NASDAQ", "USD", "share",
-        "0.001".toBigDecimal())
-    private val validEvent = """{"type":"ASSET_HISTORY_VIEWED","assetId":"${asset.id}","period":"1Y"}"""
     private val store = FakeStore()
-    private var activeAsset: CatalogAsset? = asset
-    private val engine = AchievementEngine(store, { null }, { id -> activeAsset?.takeIf { it.id == id } })
+    private val engine = AchievementEngine(store)
 
     @Test
     fun profileReturnsExactNumericFieldsForAnAccountWithoutSimulation() = testApplication {
@@ -100,94 +95,12 @@ class ProgressionRoutesTest {
     }
 
     @Test
-    fun firstEventReturnsOnlyItsUnlockAndDuplicateReturnsCurrentProgression() = testApplication {
-        store.unlock(owner, setOf(AchievementCode.FIRST_STEPS))
-        setup()
-        val first = submit()
-        first.checkStatus(HttpStatusCode.OK)
-        val unlocked = first.json().getValue("newlyUnlockedAchievements").jsonArray.single().jsonObject
-        assertEquals(JsonPrimitive("LONG_VIEW"), unlocked["code"])
-        assertEquals(JsonPrimitive(20), unlocked["xpReward"])
-        assertEquals(JsonPrimitive(true), unlocked["isUnlocked"])
-        assertEquals(JsonPrimitive(createdAt.toString()), unlocked["unlockedAt"])
-        val progression = first.json().getValue("progression")
-        assertEquals(json("""
-            {"totalXp":70,"level":1,"currentLevelMinXp":0,"nextLevelMinXp":100,
-             "xpIntoLevel":70,"xpToNextLevel":30,"xpRequiredForLevel":100,"levelProgress":0.7,
-             "unlockedAchievements":2,"totalAchievements":3}
-        """), progression)
-        val duplicate = submit()
-        duplicate.checkStatus(HttpStatusCode.OK)
-        assertEquals(JsonArray(emptyList()), duplicate.json()["newlyUnlockedAchievements"])
-        assertEquals(progression, duplicate.json()["progression"])
-
-        store.unlock(owner, setOf(AchievementCode.ACCOUNT_OPENED))
-        val laterDuplicate = submit()
-        laterDuplicate.checkStatus(HttpStatusCode.OK)
-        assertEquals(JsonArray(emptyList()), laterDuplicate.json()["newlyUnlockedAchievements"])
-        assertEquals(JsonPrimitive(90), laterDuplicate.json()["progression"]?.jsonObject?.get("totalXp"))
-
-        activeAsset = asset.copy(typeCode = "ETF")
-        val unsupportedDuplicate = submit()
-        unsupportedDuplicate.checkStatus(HttpStatusCode.UnprocessableEntity)
-        assertEquals(json("""{"error":"Unsupported asset","code":"UNSUPPORTED_ASSET"}"""), unsupportedDuplicate.json())
-
-        activeAsset = null
-        val inactiveDuplicate = submit()
-        inactiveDuplicate.checkStatus(HttpStatusCode.NotFound)
-        assertEquals(json("""{"error":"Asset not found","code":"ASSET_NOT_FOUND"}"""), inactiveDuplicate.json())
-    }
-
-    @Test
-    fun invalidJsonAndFieldsReturnBadRequestWithFieldDetails() = testApplication {
-        setup()
-        for ((body, field) in listOf(
-            "{" to null,
-            "[]" to null,
-            validEvent.replace("\"type\":", "type:") to null,
-            """{"assetId":"${asset.id}","period":"1Y"}""" to "type",
-            """{"type":"ASSET_HISTORY_VIEWED","period":"1Y"}""" to "assetId",
-            """{"type":"ASSET_HISTORY_VIEWED","assetId":"${asset.id}"}""" to "period",
-            validEvent.dropLast(1) + ""","xpReward":500}""" to "xpReward",
-            validEvent.replace("\"ASSET_HISTORY_VIEWED\"", "false") to "type",
-            validEvent.replace("\"${asset.id}\"", "{}") to "assetId",
-            validEvent.replace("\"1Y\"", "null") to "period",
-            validEvent.replace(asset.id.toString(), "1-2-3-4-5") to "assetId",
-            validEvent.replace("ASSET_HISTORY_VIEWED", "asset_history_viewed") to "type",
-            validEvent.replace("1Y", "1y") to "period",
-        )) {
-            val response = submit(body)
-            response.checkStatus(HttpStatusCode.BadRequest, body)
-            val error = response.json()
-            assertTrue(error.getValue("error").jsonPrimitive.isString, body)
-            assertEquals(field?.let(::JsonPrimitive), error["field"], body)
-        }
-        assertEquals(0, store.readProgression(owner).progress.totalXp)
-    }
-
-    @Test
-    fun missingUnsupportedAssetsAndUnsupportedMediaUseDocumentedErrors() = testApplication {
-        setup()
-        val missing = submit(validEvent.replace(asset.id.toString(), UUID.randomUUID().toString()))
-        missing.checkStatus(HttpStatusCode.NotFound)
-        assertEquals(json("""{"error":"Asset not found","code":"ASSET_NOT_FOUND"}"""), missing.json())
-        activeAsset = asset.copy(typeCode = "ETF")
-        val unsupported = submit()
-        unsupported.checkStatus(HttpStatusCode.UnprocessableEntity)
-        assertEquals(json("""{"error":"Unsupported asset","code":"UNSUPPORTED_ASSET"}"""), unsupported.json())
-        submit(mediaType = ContentType.Text.Plain).checkStatus(HttpStatusCode.UnsupportedMediaType)
-        submit(mediaType = null).checkStatus(HttpStatusCode.UnsupportedMediaType)
-        assertEquals(0, store.readProgression(owner).progress.totalXp)
-    }
-
-    @Test
     fun allEndpointsChallengeMissingInvalidAndExpiredTokensWithNoStore() = testApplication {
         setup()
         for (token in listOf(null, "invalid", token(issuedAt = Instant.now().minusSeconds(3600)))) {
             val responses = listOf(
                 client.get("/profile") { token?.let { bearerAuth(it) } },
                 client.get("/achievements") { token?.let { bearerAuth(it) } },
-                submit(accessToken = token),
             )
             for (response in responses) {
                 response.checkStatus(HttpStatusCode.Unauthorized)
@@ -199,11 +112,10 @@ class ProgressionRoutesTest {
 
     @Test
     fun unexpectedErrorsUseStandardResponseWithoutLeakingDetails() = testApplication {
-        setup(refresh = { error("private SQL details") }, handleEvent = { _, _ -> error("private SQL details") })
+        setup(refresh = { error("private SQL details") })
         val responses = listOf(
             client.get("/profile") { bearerAuth(token()) },
             client.get("/achievements") { bearerAuth(token()) },
-            submit(),
         )
         for (response in responses) {
             response.checkStatus(HttpStatusCode.InternalServerError)
@@ -213,7 +125,6 @@ class ProgressionRoutesTest {
 
     private fun ApplicationTestBuilder.setup(
         refresh: suspend (UUID) -> AccountProgression = engine::refresh,
-        handleEvent: suspend (UUID, ProgressionEvent) -> ProgressionEventResult = engine::handleEvent,
     ) {
         environment { config = MapApplicationConfig() }
         application {
@@ -222,22 +133,12 @@ class ProgressionRoutesTest {
             configureSecurity(tokens)
             routing {
                 authenticate { get("/unrelated") { call.respondText("OK") } }
-                progressionRoutes(refresh, handleEvent)
+                progressionRoutes(refresh)
             }
         }
     }
 
     private fun token(user: UUID = owner, issuedAt: Instant = Instant.now()) = tokens.issue(user, session, issuedAt)
-
-    private suspend fun ApplicationTestBuilder.submit(
-        body: String = validEvent,
-        mediaType: ContentType? = ContentType.Application.Json,
-        accessToken: String? = token(),
-    ) = client.post("/progression/events") {
-        accessToken?.let { bearerAuth(it) }
-        mediaType?.let { contentType(it) }
-        setBody(body)
-    }
 
     private fun HttpResponse.checkStatus(expected: HttpStatusCode, message: String? = null) {
         assertEquals(expected, status, message)

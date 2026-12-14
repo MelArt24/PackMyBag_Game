@@ -21,7 +21,6 @@ import com.am24.packmybag.presentation.TradingViewModel
 import com.am24.packmybag.presentation.PortfolioViewModel
 import com.am24.packmybag.presentation.auth.AuthViewModel
 import com.am24.packmybag.presentation.simulation.SimulationViewModel
-import com.am24.packmybag.presentation.simulation.SimulationStatus
 import com.am24.packmybag.navigation.PackMyBagApp
 import com.am24.packmybag.ui.theme.PackMyBagTheme
 import kotlinx.coroutines.launch
@@ -72,7 +71,6 @@ class MainActivity : ComponentActivity() {
             initializer {
                 TradingViewModel(
                     simulationViewModel,
-                    dependencies.marketQuotes.state,
                     TradingApi(dependencies.api.http, authRepository),
                     portfolioViewModel.investments,
                     onTradeSuccess = { progressionViewModel.refresh(it, afterMutation = true) },
@@ -85,11 +83,6 @@ class MainActivity : ComponentActivity() {
         installSplashScreen()
         super.onCreate(savedInstanceState)
         lifecycleScope.launch {
-            simulationViewModel.state.collect { state ->
-                dependencies.setMarketSession(state?.takeIf { it.status is SimulationStatus.Active }?.sessionId)
-            }
-        }
-        lifecycleScope.launch {
             ProcessLifecycleOwner.get().lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 progressionViewModel.pollWhileForeground()
             }
@@ -98,15 +91,10 @@ class MainActivity : ComponentActivity() {
             PackMyBagTheme {
                 PackMyBagApp(
                     authViewModel, simulationViewModel, tradingViewModel, portfolioViewModel.investments,
-                    dependencies.assetCatalog, dependencies.marketQuotes.state, progressionViewModel,
+                    dependencies.assetCatalog, progressionViewModel,
                 )
             }
         }
-    }
-
-    override fun onDestroy() {
-        if (isFinishing) dependencies.setMarketSession(null)
-        super.onDestroy()
     }
 
     override fun onStart() {

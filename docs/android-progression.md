@@ -1,5 +1,8 @@
 ﻿# Android progression
 
+> This document describes the legacy simulator. For game requirements, see
+> [GDD](GDD.md). For endpoints currently registered, see [API Reference](api.md).
+
 Android uses the authenticated profile, achievement catalog, and progression
 event routes in [API Reference §15](api.md#15-profile-and-progression).
 The backend supplies XP, level thresholds, level progress, and achievement

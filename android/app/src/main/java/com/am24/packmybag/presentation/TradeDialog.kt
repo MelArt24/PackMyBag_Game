@@ -22,11 +22,13 @@ import com.am24.packmybag.data.trading.TradeError
 import com.am24.packmybag.data.trading.TradeSide
 import com.am24.packmybag.data.trading.TradeState
 import com.am24.packmybag.data.trading.TradeStatus
+import com.am24.packmybag.domain.CatalogAsset
 import java.math.BigDecimal
 
 @Composable
 internal fun TradeDialog(
-    asset: QuotedAsset,
+    asset: CatalogAsset,
+    currentPriceUsd: BigDecimal?,
     side: TradeSide,
     cashBalance: BigDecimal?,
     blocked: Boolean,
@@ -35,15 +37,16 @@ internal fun TradeDialog(
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
 ) {
-    var input by rememberSaveable(asset.asset.id.toString(), side.name) { mutableStateOf("") }
-    val quantity = tradeQuantity(input, asset.asset.quantityStep)
-    val estimate = quantity?.let { asset.estimatedAmount(it) }
-    val assetId = asset.asset.id.toString()
+    var input by rememberSaveable(asset.id.toString(), side.name) { mutableStateOf("") }
+    val quantity = tradeQuantity(input, asset.quantityStep)
+    val canTrade = currentPriceUsd?.signum() == 1
+    val estimate = quantity?.let { estimatedTradeAmount(currentPriceUsd, it) }
+    val assetId = asset.id.toString()
     val sellLimit = portfolio.sellLimit(assetId)
     val exceedsHolding = side == TradeSide.SELL && quantity != null && sellLimit != null && quantity > sellLimit
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(side.label, asset.asset.ticker)) },
+        title = { Text(stringResource(side.label, asset.ticker)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.trade_cash_balance, portfolioMoney(cashBalance)))
@@ -66,15 +69,15 @@ internal fun TradeDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     supportingText = {
                         if (exceedsHolding) Text(stringResource(R.string.trade_insufficient_holdings))
-                        else Text(stringResource(R.string.trade_step, asset.asset.quantityStep.displayDecimal()))
+                        else Text(stringResource(R.string.trade_step, asset.quantityStep.displayDecimal()))
                     },
                 )
                 if (estimate != null) Text(stringResource(R.string.trade_estimate, formatUsd(estimate)))
-                if (!asset.canTrade) Text(stringResource(R.string.asset_trading_unavailable))
+                if (!canTrade) Text(stringResource(R.string.asset_trading_unavailable))
             }
         },
         confirmButton = {
-            TextButton(enabled = !blocked && quantity != null && !exceedsHolding && asset.canTrade, onClick = { onConfirm(input) }) {
+            TextButton(enabled = !blocked && quantity != null && !exceedsHolding && canTrade, onClick = { onConfirm(input) }) {
                 Text(stringResource(R.string.trade_confirm))
             }
         },
@@ -134,10 +137,6 @@ private val TradeError.message: Int
         TradeError.NUMERIC_OVERFLOW -> R.string.trade_numeric_overflow
         TradeError.INSUFFICIENT_CASH -> R.string.trade_insufficient_cash
         TradeError.INSUFFICIENT_HOLDINGS -> R.string.trade_insufficient_holdings
-        TradeError.PURCHASE_ALLOWANCE_EXCEEDED -> R.string.trade_purchase_allowance_exceeded
-        TradeError.MARKET_CLOSED -> R.string.asset_session_closed
         TradeError.QUOTE_UNAVAILABLE -> R.string.trade_quote_unavailable
-        TradeError.CALENDAR_UNAVAILABLE -> R.string.trade_calendar_unavailable
-        TradeError.LIQUIDITY_UNAVAILABLE -> R.string.trade_liquidity_unavailable
         TradeError.UNKNOWN -> R.string.trade_unknown_rejection
     }

@@ -65,49 +65,6 @@ class ProgressionViewModelTest {
     }
 
     @Test
-    fun explicitUnlockSurvivesFailedBaselineAndSubsequentCatalogResponses() {
-        val earned = unlock("LONG_VIEW")
-        backend.catalog = { throw ProgressionException(ProgressionProblem.Connection) }
-        backend.profileProblem = ProgressionProblem.Service
-        session.value = "first"
-        backend.event = { ProgressionEventResult(listOf(earned), progress(1, 1)) }
-        model.yearHistoryDisplayed("first", "asset") { true }
-        assertEquals(listOf(ProgressionBanner.Unlock(earned)), state.queue)
-        assertEquals(1, state.progression?.unlockedAchievements)
-        assertNull(state.profile)
-        assertEquals(ProgressionProblem.Connection, state.catalogProblem)
-
-        backend.catalog = { listOf(earned, unlock("EXISTING")) }
-        backend.profileProblem = null
-        backend.current = progress(1, 2)
-        model.refresh("first")
-        model.yearHistoryDisplayed("first", "otherAsset") { true }
-        assertEquals(1, backend.submissions)
-        assertEquals(2, state.catalog?.size)
-        assertEquals(listOf(ProgressionBanner.Unlock(earned)), state.queue)
-    }
-
-    @Test
-    fun serializesRefreshWithAnInFlightEventAndRetainsItsUnlock() {
-        val earned = unlock("LONG_VIEW")
-        backend.catalog = { listOf(earned.copy(isUnlocked = false, unlockedAt = null)) }
-        session.value = "first"
-        val pending = CompletableDeferred<ProgressionEventResult>()
-        backend.event = { pending.await() }
-        model.yearHistoryDisplayed("first", "asset") { true }
-        model.refresh("first")
-        assertEquals(1, backend.catalogCalls)
-        backend.current = progress(2, 1)
-        pending.complete(ProgressionEventResult(listOf(earned), backend.current))
-        assertEquals(earned, state.catalog?.single())
-        val expected = listOf(ProgressionBanner.Unlock(earned), ProgressionBanner.LevelUp(2))
-        assertEquals(expected, state.queue)
-        backend.catalog = { listOf(earned) }
-        model.refresh("first")
-        assertEquals(expected, state.queue)
-    }
-
-    @Test
     fun coalescesRefreshesAndFollowsUpAfterSuccessfulMutations() {
         val pending = CompletableDeferred<List<Achievement>>()
         backend.catalog = { pending.await() }
@@ -139,45 +96,6 @@ class ProgressionViewModelTest {
         assertNull(state.profileProblem)
         assertEquals(listOf(earned), state.catalog)
         assertEquals(ProgressionProblem.Connection, state.catalogProblem)
-    }
-
-    @Test
-    fun resubmitsOnlyOnExplicitRetryAndSuppressesDuplicateEvents() {
-        session.value = "first"
-        val pending = CompletableDeferred<ProgressionEventResult>()
-        backend.event = { pending.await() }
-        model.yearHistoryDisplayed("first", "asset") { true }
-        model.yearHistoryDisplayed("first", "asset") { true }
-        assertEquals(1, backend.submissions)
-        pending.completeExceptionally(ProgressionException(ProgressionProblem.Connection))
-        assertEquals(ProgressionProblem.Connection, state.eventProblem)
-        model.yearHistoryDisplayed("first", "asset") { true }
-        assertEquals(1, backend.submissions)
-
-        val earned = unlock("LONG_VIEW")
-        backend.event = {
-            backend.catalog = { listOf(earned) }
-            backend.current = progress(2, 1)
-            ProgressionEventResult(listOf(earned), backend.current)
-        }
-        model.yearHistoryDisplayed("first", "asset", retry = true) { true }
-        model.refresh("first")
-        model.yearHistoryDisplayed("first", "another") { true }
-        assertEquals(2, backend.submissions)
-        assertNull(state.eventProblem)
-        assertEquals(listOf(ProgressionBanner.Unlock(earned), ProgressionBanner.LevelUp(2)), state.queue)
-    }
-
-    @Test
-    fun rechecksVisibilityBeforeSendingAnEventWaitingForRefresh() {
-        val pending = CompletableDeferred<List<Achievement>>()
-        backend.catalog = { pending.await() }
-        session.value = "first"
-        var visible = true
-        model.yearHistoryDisplayed("first", "asset") { visible }
-        visible = false
-        pending.complete(emptyList())
-        assertEquals(0, backend.submissions)
     }
 
     @Test
@@ -218,13 +136,11 @@ class ProgressionViewModelTest {
         assertTrue(state.queue.isEmpty())
         assertNull(state.profile)
         assertNull(state.catalog)
-        assertNull(state.eventProblem)
     }
 
     private class FakeProgression : ProgressionRepository {
         var current = progress(1, 0)
         var catalog: suspend (String) -> List<Achievement> = { emptyList() }
-        var event: suspend () -> ProgressionEventResult = { error("Unexpected progression event") }
         var profileProblem: ProgressionProblem? = null
         var catalogCalls = 0
         var submissions = 0
@@ -239,10 +155,6 @@ class ProgressionViewModelTest {
             return catalog(sessionId)
         }
 
-        override suspend fun viewYearHistory(sessionId: String, assetId: String): ProgressionEventResult {
-            submissions++
-            return event()
-        }
     }
 }
 

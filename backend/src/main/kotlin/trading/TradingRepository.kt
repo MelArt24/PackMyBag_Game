@@ -68,25 +68,6 @@ internal class TradingTransaction(private val connection: Connection) {
         }
     }
 
-    fun sessionPurchases(userId: UUID, assetId: UUID, open: Instant, close: Instant): BigDecimal {
-        val sql = """
-            SELECT COALESCE(SUM(t.quantity), 0) AS purchased
-            FROM transactions t JOIN simulation_runs s ON s.id = t.simulation_id
-            WHERE s.user_id = ? AND t.asset_id = ? AND t.side = 'BUY'
-              AND t.executed_at >= ? AND t.executed_at < ?
-        """.trimIndent()
-        return connection.prepareStatement(sql).use { statement ->
-            statement.setObject(1, userId)
-            statement.setObject(2, assetId)
-            statement.setObject(3, open.atOffset(UTC))
-            statement.setObject(4, close.atOffset(UTC))
-            statement.executeQuery().use { rows ->
-                check(rows.next()) { "Expected a session purchase total" }
-                rows.getBigDecimal("purchased")
-            }
-        }
-    }
-
     fun updateCash(simulationId: UUID, cashBalanceUsd: BigDecimal) {
         connection.prepareStatement("UPDATE simulation_runs SET cash_balance_usd = ? WHERE id = ?").use { statement ->
             statement.setBigDecimal(1, cashBalanceUsd)

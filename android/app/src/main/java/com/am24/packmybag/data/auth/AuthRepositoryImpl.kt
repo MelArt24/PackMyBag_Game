@@ -1,7 +1,6 @@
 package com.am24.packmybag.data.auth
 
 import com.am24.packmybag.data.network.HttpResponse
-import com.am24.packmybag.data.market.MarketQuotesAuth
 import com.am24.packmybag.domain.AuthException
 import com.am24.packmybag.domain.AuthProblem
 import com.am24.packmybag.domain.AuthRepository
@@ -19,14 +18,14 @@ internal class AuthRepositoryImpl(
     private val api: AuthApi,
     private val store: RefreshTokenStore,
     private val nowMillis: () -> Long,
-) : AuthRepository, MarketQuotesAuth {
+) : AuthRepository {
     private val mutex = Mutex()
 
     private val _session = MutableStateFlow(SessionStatus.Checking)
     override val session = _session.asStateFlow()
 
     private val _authenticatedSessionId = MutableStateFlow<String?>(null)
-    override val authenticatedSessionId = _authenticatedSessionId.asStateFlow()
+    val authenticatedSessionId = _authenticatedSessionId.asStateFlow()
 
     private var accessToken: String? = null
     private var refreshAt = 0L
@@ -83,7 +82,7 @@ internal class AuthRepositoryImpl(
         retry
     }
 
-    override suspend fun accessTokenFor(expectedSession: String, rejectedToken: String?): String =
+    private suspend fun accessTokenFor(expectedSession: String, rejectedToken: String? = null): String =
         withContext(Dispatchers.IO) {
             mutex.withLock {
                 val current = requireSession(expectedSession)
@@ -92,7 +91,7 @@ internal class AuthRepositoryImpl(
             }
         }
 
-    override suspend fun rejectAccessToken(expectedSession: String, token: String) = serialized {
+    private suspend fun rejectAccessToken(expectedSession: String, token: String) = serialized {
         if (_authenticatedSessionId.value == expectedSession && accessToken == token) {
             signedOut()
             storage { store.write(null) }
