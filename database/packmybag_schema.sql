@@ -1,11 +1,4 @@
--- PackMyBag — PostgreSQL schema v2
--- Assumptions: base currency USD; all assets can be purchased fractionally;
--- resets archive previous runs; portfolio history is daily;
--- fees are initially zero, but supported for future use.
--- Run on an empty PostgreSQL database (PostgreSQL 13+).
--- All financial changes must be performed by a trusted backend in an ACID
--- transaction; the DDL alone cannot prevent every cross-table inconsistency.
-
+-- PackMyBag Game. Initialize a separate empty PostgreSQL 13+ database.
 BEGIN;
 
 -- A. Identity and permanent user progress
@@ -101,177 +94,197 @@ CREATE TABLE user_achievements (
     PRIMARY KEY (user_id, achievement_id)
 );
 
--- B. Simulations (one active run per user; old runs remain archived)
+-- B. Run lifecycle. Lock this row FOR UPDATE for every game action.
+-- Signed rates are fractions throughout, including effect_pct (0.01 = 1%).
 CREATE TABLE simulation_runs (
-    id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id           UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    initial_cash_usd  NUMERIC(20,2) NOT NULL,
-    cash_balance_usd  NUMERIC(20,2) NOT NULL,
-    started_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
-    ended_at          TIMESTAMPTZ,
-    final_value_usd   NUMERIC(20,2),
-    CONSTRAINT ck_sim_initial_cash CHECK (initial_cash_usd BETWEEN 100 AND 20000),
-    CONSTRAINT ck_sim_cash_nonnegative CHECK (cash_balance_usd >= 0),
-    CONSTRAINT ck_sim_end_after_start CHECK (ended_at IS NULL OR ended_at >= started_at),
-    CONSTRAINT ck_sim_final_value CHECK (final_value_usd IS NULL OR final_value_usd >= 0),
-    CONSTRAINT ck_sim_no_final_value_while_active CHECK (
-        ended_at IS NOT NULL OR final_value_usd IS NULL
-    )
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    initial_cash_usd NUMERIC(20,2) NOT NULL DEFAULT 10000 CHECK (initial_cash_usd = 10000),
+    cash_balance_usd NUMERIC(20,2) NOT NULL DEFAULT 10000 CHECK (cash_balance_usd >= 0 AND cash_balance_usd <> 'NaN'),
+    current_day SMALLINT NOT NULL DEFAULT 1 CHECK (current_day BETWEEN 1 AND 60),
+    status VARCHAR(6) NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'WON', 'LOST')),
+    seed BIGINT NOT NULL,
+    market_trend VARCHAR(8) NOT NULL CHECK (market_trend IN ('BULL', 'BEAR', 'SIDEWAYS')),
+    market_trend_rate NUMERIC(12,8) NOT NULL CHECK (market_trend_rate > -1 AND market_trend_rate <> 'NaN'),
+    market_trend_days_left SMALLINT NOT NULL CHECK (market_trend_days_left >= 0),
+    started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    ended_at TIMESTAMPTZ CHECK (ended_at >= started_at),
+    final_value_usd NUMERIC(20,2) CHECK (final_value_usd >= 0 AND final_value_usd <> 'NaN'),
+    completion_xp INTEGER CHECK (completion_xp >= 0),
+    CONSTRAINT ck_run_completion CHECK (
+        (status = 'ACTIVE' AND ended_at IS NULL AND final_value_usd IS NULL AND completion_xp IS NULL)
+        OR (status IN ('WON', 'LOST') AND ended_at IS NOT NULL
+            AND final_value_usd IS NOT NULL AND completion_xp IS NOT NULL)
+    ),
+    CHECK (status <> 'WON' OR current_day = 60),
+    CHECK (status <> 'LOST' OR current_day = 60 OR completion_xp = 0)
 );
 
--- A partial unique index is the reliable DB-level guard against two active runs.
-CREATE UNIQUE INDEX ux_sim_one_active_per_user
-    ON simulation_runs (user_id)
-    WHERE ended_at IS NULL;
-
+CREATE UNIQUE INDEX ux_sim_one_active_per_user ON simulation_runs (user_id) WHERE status = 'ACTIVE';
 CREATE INDEX ix_sim_user_start ON simulation_runs (user_id, started_at DESC);
 
--- C. Instrument catalog and current price quotes
-CREATE TABLE asset_types (
-    code          VARCHAR(20) PRIMARY KEY,
-    display_name  VARCHAR(50) NOT NULL
-);
-
-INSERT INTO asset_types(code, display_name) VALUES
-    ('STOCK', 'Stocks'),
-    ('ETF', 'ETFs'),
-    ('CURRENCY', 'Currencies'),
-    ('CRYPTO', 'Cryptocurrencies'),
-    ('METAL', 'Metals');
-
+-- C. Shared catalog and independent markets
 CREATE TABLE assets (
-    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    type_code       VARCHAR(20) NOT NULL REFERENCES asset_types(code) ON DELETE RESTRICT,
-    ticker          VARCHAR(30) NOT NULL,
-    name            VARCHAR(150) NOT NULL,
-    market_code     VARCHAR(30) NOT NULL,
-    quote_currency  VARCHAR(3) NOT NULL DEFAULT 'USD',
-    unit            VARCHAR(30) NOT NULL,
-    quantity_step   NUMERIC(28,12) NOT NULL,
-    is_active       BOOLEAN NOT NULL DEFAULT TRUE,
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-    CONSTRAINT uq_assets_market_instrument UNIQUE (type_code, market_code, ticker),
-    CONSTRAINT ck_assets_positive_step CHECK (quantity_step > 0),
-    CONSTRAINT ck_assets_quote_currency CHECK (quote_currency ~ '^[A-Z]{3}$')
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    ticker VARCHAR(30) NOT NULL UNIQUE CHECK (btrim(ticker) <> ''),
+    name VARCHAR(150) NOT NULL CHECK (btrim(name) <> ''),
+    description TEXT NOT NULL CHECK (btrim(description) <> ''),
+    sector VARCHAR(30) NOT NULL CHECK (sector IN ('TECHNOLOGY', 'ENERGY', 'HEALTHCARE', 'FINANCE', 'CONSUMER_GOODS')),
+    risk_level VARCHAR(6) NOT NULL CHECK (risk_level IN ('LOW', 'MEDIUM', 'HIGH')),
+    base_price_usd NUMERIC(20,2) NOT NULL CHECK (base_price_usd > 0 AND base_price_usd <> 'NaN')
 );
 
-CREATE INDEX ix_assets_ticker ON assets (ticker);
-
--- price_usd always means USD per one unit (share, coin, ounce, etc.).
--- Even if an asset is originally quoted in another currency, convert it to USD
--- on ingestion; the original quote currency is retained as metadata in assets.
-CREATE TABLE asset_quotes (
-    asset_id        UUID PRIMARY KEY REFERENCES assets(id) ON DELETE CASCADE,
-    price_usd       NUMERIC(24,10) NOT NULL,
-    day_change_pct  NUMERIC(12,6),
-    change_basis    VARCHAR(20),
-    quoted_at       TIMESTAMPTZ NOT NULL,
-    source          VARCHAR(50) NOT NULL,
-    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-    CONSTRAINT ck_asset_quotes_price CHECK (price_usd > 0),
-    CONSTRAINT ck_asset_quotes_change_pair CHECK (
-        (day_change_pct IS NULL AND change_basis IS NULL)
-        OR (day_change_pct IS NOT NULL AND change_basis IS NOT NULL)
-    ),
-    CONSTRAINT ck_asset_quotes_basis CHECK (
-        change_basis IS NULL OR change_basis IN ('PREVIOUS_CLOSE', 'ROLLING_24H', 'OTHER')
-    )
-);
-
--- D. Positions and executed trades
--- A holding is a mutable, current-state projection of immutable transaction data.
--- The two close_* columns freeze final per-asset valuations when a run is archived.
-CREATE TABLE holdings (
-    simulation_id       UUID NOT NULL REFERENCES simulation_runs(id) ON DELETE CASCADE,
-    asset_id            UUID NOT NULL REFERENCES assets(id) ON DELETE RESTRICT,
-    quantity            NUMERIC(28,12) NOT NULL,
-    average_cost_usd    NUMERIC(24,10) NOT NULL,
-    close_price_usd     NUMERIC(24,10),
-    close_value_usd     NUMERIC(20,2),
-    updated_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+CREATE TABLE game_asset_states (
+    simulation_id UUID NOT NULL REFERENCES simulation_runs(id) ON DELETE CASCADE,
+    asset_id UUID NOT NULL REFERENCES assets(id) ON DELETE RESTRICT,
+    price_usd NUMERIC(20,2) NOT NULL,
+    status VARCHAR(8) NOT NULL DEFAULT 'ACTIVE',
+    trend_rate NUMERIC(12,8) NOT NULL CHECK (trend_rate > -1 AND trend_rate <> 'NaN'),
+    trend_days_left SMALLINT NOT NULL CHECK (trend_days_left >= 0),
     PRIMARY KEY (simulation_id, asset_id),
-    CONSTRAINT ck_holdings_positive_quantity CHECK (quantity > 0),
-    CONSTRAINT ck_holdings_nonnegative_avg_cost CHECK (average_cost_usd >= 0),
-    CONSTRAINT ck_holdings_close_price CHECK (close_price_usd IS NULL OR close_price_usd > 0),
-    CONSTRAINT ck_holdings_close_value CHECK (close_value_usd IS NULL OR close_value_usd >= 0),
-    CONSTRAINT ck_holdings_close_pair CHECK (
-        (close_price_usd IS NULL AND close_value_usd IS NULL)
-        OR (close_price_usd IS NOT NULL AND close_value_usd IS NOT NULL)
-    )
+    CHECK ((status = 'ACTIVE' AND price_usd > 0 AND price_usd <> 'NaN')
+        OR (status = 'BANKRUPT' AND price_usd = 0))
 );
 
-CREATE INDEX ix_holdings_asset ON holdings(asset_id);
+CREATE INDEX ix_states_asset ON game_asset_states (asset_id);
 
--- client_request_id is generated once per logical trade request and reused on retries.
+CREATE TABLE game_price_history (
+    simulation_id UUID NOT NULL,
+    asset_id UUID NOT NULL,
+    game_day SMALLINT NOT NULL CHECK (game_day BETWEEN 0 AND 60),
+    price_usd NUMERIC(20,2) NOT NULL CHECK (price_usd >= 0 AND price_usd <> 'NaN'),
+    PRIMARY KEY (simulation_id, asset_id, game_day),
+    FOREIGN KEY (simulation_id, asset_id) REFERENCES game_asset_states ON DELETE CASCADE,
+    CHECK (game_day > 0 OR price_usd > 0)
+);
+
+-- D. Positions and executions
+CREATE TABLE holdings (
+    simulation_id UUID NOT NULL,
+    asset_id UUID NOT NULL,
+    quantity NUMERIC(28,6) NOT NULL CHECK (quantity > 0 AND quantity <> 'NaN'),
+    average_cost_usd NUMERIC(28,8) NOT NULL CHECK (average_cost_usd >= 0 AND average_cost_usd <> 'NaN'),
+    close_price_usd NUMERIC(20,2) CHECK (close_price_usd >= 0 AND close_price_usd <> 'NaN'),
+    close_value_usd NUMERIC(20,2) CHECK (close_value_usd >= 0 AND close_value_usd <> 'NaN'),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (simulation_id, asset_id),
+    FOREIGN KEY (simulation_id, asset_id) REFERENCES game_asset_states ON DELETE CASCADE,
+    CHECK ((close_price_usd IS NULL) = (close_value_usd IS NULL)),
+    CHECK (close_price_usd <> 0 OR close_value_usd = 0)
+);
+
 CREATE TABLE transactions (
-    id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    simulation_id     UUID NOT NULL REFERENCES simulation_runs(id) ON DELETE CASCADE,
-    asset_id          UUID NOT NULL REFERENCES assets(id) ON DELETE RESTRICT,
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    simulation_id UUID NOT NULL,
+    asset_id UUID NOT NULL,
     client_request_id UUID NOT NULL,
-    side              VARCHAR(4) NOT NULL,
-    quantity          NUMERIC(28,12) NOT NULL,
-    unit_price_usd    NUMERIC(24,10) NOT NULL,
-    gross_amount_usd  NUMERIC(20,2) NOT NULL,
-    fee_usd           NUMERIC(20,2) NOT NULL DEFAULT 0,
-    executed_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    game_day SMALLINT NOT NULL CHECK (game_day BETWEEN 1 AND 60),
+    side VARCHAR(4) NOT NULL CHECK (side IN ('BUY', 'SELL')),
+    quantity NUMERIC(28,6) NOT NULL CHECK (quantity > 0 AND quantity <> 'NaN'),
+    unit_price_usd NUMERIC(20,2) NOT NULL CHECK (unit_price_usd > 0 AND unit_price_usd <> 'NaN'),
+    gross_amount_usd NUMERIC(20,2) NOT NULL CHECK (gross_amount_usd >= 0),
+    fee_usd NUMERIC(20,2) NOT NULL CHECK (fee_usd >= 0 AND fee_usd <> 'NaN'),
+    realized_pnl_usd NUMERIC(20,2) CHECK (realized_pnl_usd <> 'NaN'),
+    executed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    FOREIGN KEY (simulation_id, asset_id) REFERENCES game_asset_states ON DELETE CASCADE,
     CONSTRAINT uq_trades_request UNIQUE (simulation_id, client_request_id),
-    CONSTRAINT ck_trades_side CHECK (side IN ('BUY', 'SELL')),
-    CONSTRAINT ck_trades_qty CHECK (quantity > 0),
-    CONSTRAINT ck_trades_price CHECK (unit_price_usd > 0),
-    CONSTRAINT ck_trades_gross CHECK (gross_amount_usd > 0),
-    CONSTRAINT ck_trades_fee CHECK (fee_usd >= 0),
-    CONSTRAINT ck_trades_sell_net CHECK (side <> 'SELL' OR fee_usd <= gross_amount_usd),
-    CONSTRAINT ck_trades_gross_matches CHECK (
-        gross_amount_usd = round(quantity * unit_price_usd, 2)
-    )
+    CHECK (gross_amount_usd = round(quantity * unit_price_usd, 2)),
+    CHECK ((side = 'BUY' AND gross_amount_usd >= 1 AND realized_pnl_usd IS NULL)
+        OR (side = 'SELL' AND fee_usd <= gross_amount_usd AND realized_pnl_usd IS NOT NULL))
 );
 
-CREATE INDEX ix_trades_sim_time ON transactions (simulation_id, executed_at DESC);
-CREATE INDEX ix_trades_asset ON transactions (asset_id);
+CREATE INDEX ix_trades_sim_day ON transactions (simulation_id, game_day DESC, executed_at DESC);
+CREATE INDEX ix_trades_position ON transactions (simulation_id, asset_id);
 
--- E. One end-of-day valuation per simulation and local calendar date.
--- Snapshot date is defined by the scheduler in the Europe/Kyiv time zone.
--- A closing valuation at Reset is stored separately in simulation_runs.final_value_usd
--- and holdings.close_{price,value}_usd, not as an extra intraday chart point.
+-- E. Completed days
 CREATE TABLE portfolio_snapshots (
-    simulation_id       UUID NOT NULL REFERENCES simulation_runs(id) ON DELETE CASCADE,
-    snapshot_date       DATE NOT NULL,
-    cash_balance_usd    NUMERIC(20,2) NOT NULL,
-    holdings_value_usd  NUMERIC(20,2),
-    total_value_usd     NUMERIC(20,2),
-    valuation_status    VARCHAR(16) NOT NULL,
-    recorded_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
-    PRIMARY KEY (simulation_id, snapshot_date),
-    CONSTRAINT ck_snap_cash CHECK (cash_balance_usd >= 0),
-    CONSTRAINT ck_snap_holdings CHECK (holdings_value_usd IS NULL OR holdings_value_usd >= 0),
-    CONSTRAINT ck_snap_total CHECK (total_value_usd IS NULL OR total_value_usd >= 0),
-    CONSTRAINT ck_snap_valuation CHECK (
-        (valuation_status = 'UNAVAILABLE' AND holdings_value_usd IS NULL AND total_value_usd IS NULL)
-        OR
-        (valuation_status IN ('COMPLETE', 'STALE_QUOTES')
-         AND holdings_value_usd IS NOT NULL
-         AND total_value_usd IS NOT NULL
-         AND total_value_usd = cash_balance_usd + holdings_value_usd)
+    simulation_id UUID NOT NULL REFERENCES simulation_runs(id) ON DELETE CASCADE,
+    game_day SMALLINT NOT NULL CHECK (game_day BETWEEN 1 AND 60),
+    cash_balance_usd NUMERIC(20,2) NOT NULL CHECK (cash_balance_usd >= 0 AND cash_balance_usd <> 'NaN'),
+    holdings_value_usd NUMERIC(20,2) NOT NULL CHECK (holdings_value_usd >= 0 AND holdings_value_usd <> 'NaN'),
+    locked_capital_usd NUMERIC(20,2) NOT NULL CHECK (locked_capital_usd >= 0 AND locked_capital_usd <> 'NaN'),
+    total_value_usd NUMERIC(20,2) NOT NULL,
+    recorded_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (simulation_id, game_day),
+    CHECK (total_value_usd = cash_balance_usd + holdings_value_usd + locked_capital_usd)
+);
+
+CREATE TABLE game_daily_reports (
+    simulation_id UUID NOT NULL,
+    completed_day SMALLINT NOT NULL,
+    client_request_id UUID NOT NULL,
+    report_data JSONB NOT NULL CHECK (jsonb_typeof(report_data) = 'object'),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (simulation_id, completed_day),
+    UNIQUE (simulation_id, client_request_id),
+    FOREIGN KEY (simulation_id, completed_day) REFERENCES portfolio_snapshots ON DELETE CASCADE
+);
+
+CREATE TABLE game_events (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    simulation_id UUID NOT NULL REFERENCES simulation_runs(id) ON DELETE CASCADE,
+    game_day SMALLINT NOT NULL CHECK (game_day BETWEEN 1 AND 60),
+    event_type VARCHAR(32) NOT NULL,
+    target_asset_id UUID,
+    target_sector VARCHAR(30) CHECK (target_sector IN ('TECHNOLOGY', 'ENERGY', 'HEALTHCARE', 'FINANCE', 'CONSUMER_GOODS')),
+    effect_pct NUMERIC(12,8) CHECK (effect_pct >= -1 AND effect_pct <> 'NaN'),
+    cash_loss_usd NUMERIC(20,2) CHECK (cash_loss_usd >= 0 AND cash_loss_usd <> 'NaN'),
+    UNIQUE (simulation_id, game_day),
+    FOREIGN KEY (simulation_id, target_asset_id) REFERENCES game_asset_states ON DELETE CASCADE,
+    CONSTRAINT ck_event_target CHECK (
+        (target_asset_id IS NOT NULL) = (event_type IN ('COMPANY_SUCCESS', 'CORPORATE_SCANDAL', 'BANKRUPTCY'))
+        AND (target_sector IS NOT NULL) = (event_type IN ('SECTOR_BOOM', 'SECTOR_CRISIS'))
+    ),
+    CONSTRAINT ck_event_effect CHECK (
+        (event_type = 'UNEXPECTED_EXPENSES' AND cash_loss_usd IS NOT NULL AND effect_pct IS NULL)
+        OR (cash_loss_usd IS NULL AND effect_pct IS NOT NULL AND (
+            (event_type IN ('ECONOMIC_BOOM', 'SECTOR_BOOM', 'COMPANY_SUCCESS') AND effect_pct > 0)
+            OR (event_type IN ('MARKET_CRASH', 'SECTOR_CRISIS', 'CORPORATE_SCANDAL') AND effect_pct > -1 AND effect_pct < 0)
+            OR (event_type = 'BANKRUPTCY' AND effect_pct = -1)
+        ))
     )
 );
+
+-- F. Startup opportunities and capital commitments
+CREATE TABLE startup_offers (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    simulation_id UUID NOT NULL REFERENCES simulation_runs(id) ON DELETE CASCADE,
+    template_code VARCHAR(100) NOT NULL CHECK (btrim(template_code) <> ''),
+    category VARCHAR(16) NOT NULL CHECK (category IN ('ESTABLISHED', 'GROWTH', 'MOONSHOT')),
+    available_from_day SMALLINT NOT NULL CHECK (available_from_day BETWEEN 1 AND 60),
+    available_until_day SMALLINT NOT NULL CHECK (available_until_day BETWEEN available_from_day AND 60),
+    UNIQUE (simulation_id, id),
+    UNIQUE (simulation_id, available_from_day)
+);
+
+CREATE TABLE startup_investments (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    simulation_id UUID NOT NULL,
+    offer_id UUID NOT NULL UNIQUE,
+    client_request_id UUID NOT NULL,
+    amount_usd NUMERIC(20,2) NOT NULL CHECK (amount_usd BETWEEN 100 AND 3000),
+    invested_day SMALLINT NOT NULL CHECK (invested_day BETWEEN 1 AND 60),
+    maturity_day SMALLINT NOT NULL CHECK (maturity_day > invested_day AND maturity_day <= 60),
+    status VARCHAR(8) NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'RESOLVED')),
+    outcome VARCHAR(12) CHECK (outcome IN ('SUCCESS', 'PARTIAL_LOSS', 'FAILURE')),
+    payout_usd NUMERIC(20,2) CHECK (payout_usd >= 0 AND payout_usd <> 'NaN'),
+    FOREIGN KEY (simulation_id, offer_id) REFERENCES startup_offers (simulation_id, id) ON DELETE CASCADE,
+    UNIQUE (simulation_id, client_request_id),
+    CONSTRAINT ck_investment_resolution CHECK (
+        (status = 'ACTIVE' AND outcome IS NULL AND payout_usd IS NULL)
+        OR (status = 'RESOLVED' AND outcome IS NOT NULL AND payout_usd IS NOT NULL AND (
+            (outcome = 'SUCCESS' AND payout_usd > amount_usd)
+            OR (outcome = 'PARTIAL_LOSS' AND payout_usd > 0 AND payout_usd < amount_usd)
+            OR (outcome = 'FAILURE' AND payout_usd = 0)
+        ))
+    )
+);
+
+CREATE INDEX ix_investments_due ON startup_investments (simulation_id, maturity_day) WHERE status = 'ACTIVE';
 
 COMMIT;
 
--- Backend invariants not enforceable with these CHECK constraints alone:
--- 1. Serialize buy/sell/reset for a run (lock simulation_runs row FOR UPDATE).
--- 2. Reject trades on ended runs; reject asset trading if is_active=false.
--- 3. Check sell quantity <= owned quantity; reject insufficient cash.
--- 4. Check quantity is a multiple of assets.quantity_step.
--- 5. Always insert a trade AND update cash/holdings in the same transaction.
--- 6. On reset, snapshot each surviving holding at a fixed closing quote,
---    set final_value_usd (or leave NULL if reliable valuation is unavailable),
---    set ended_at, then create a new active run atomically.
--- 7. Never modify archived transactions, holdings or daily snapshots in normal
---    application flows. Permit deletion only when deleting the whole account.
--- 8. Insert user_progress at account creation. For achievements, use
---    INSERT ... ON CONFLICT DO NOTHING and award XP only after a new unlock.
--- 9. Snapshot only active runs at local day-end, and do not treat missing prices
---    as zero. Ensure the schedule / calendar date handles Kyiv DST.
+-- See docs/database.md for transaction boundaries, replay and progression rules.
 
 -- Authentication invariants:
 -- 1. Create a session and its initial refresh token atomically.
@@ -285,4 +298,4 @@ COMMIT;
 -- 7. Revoke the session on reuse of a consumed refresh token.
 -- 8. Retain consumed tokens until the session expires.
 -- 9. Revoke all user sessions on password change.
--- 10. Simulation reset must not affect authentication sessions.
+-- 10. Starting a new run must not affect authentication sessions.
