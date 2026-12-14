@@ -42,8 +42,8 @@ class SimulationServiceTest {
             assertTrue(global.trend.rate in MarketConfig.globalTrendRates.getValue(global.direction))
             assertTrue(global.trend.days in MarketConfig.globalTrendDays)
             repeat(20) {
-                val company = market.company()
-                assertEquals(company, replay.company())
+                val company = market.company("TEST$it")
+                assertEquals(company, replay.company("TEST$it"))
                 assertTrue(company.rate in MarketConfig.companyTrendRates)
                 assertTrue(company.days in MarketConfig.companyTrendDays)
             }

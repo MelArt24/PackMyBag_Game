@@ -5,6 +5,7 @@ import java.sql.Connection
 import java.sql.ResultSet
 import com.am24.game.config.GameConfig
 import com.am24.game.config.MarketTrend
+import com.am24.game.market.GlobalTrend
 import java.time.OffsetDateTime
 import java.util.UUID
 import javax.sql.DataSource
@@ -67,7 +68,7 @@ internal class SimulationRepository(private val dataSource: DataSource) {
     }
 
     private fun Connection.initializeAssets(id: UUID, market: MarketInitializer) {
-        val catalog = """SELECT id, base_price_usd FROM assets ORDER BY ticker COLLATE "C" """
+        val catalog = """SELECT id, ticker, base_price_usd FROM assets"""
         val insert = """
             INSERT INTO game_asset_states (simulation_id, asset_id, price_usd, trend_rate, trend_days_left)
             VALUES (?, ?, ?, ?, ?)
@@ -76,7 +77,7 @@ internal class SimulationRepository(private val dataSource: DataSource) {
             createStatement().use { query ->
                 query.executeQuery(catalog).use { rows ->
                     while (rows.next()) {
-                        val trend = market.company()
+                        val trend = market.company(rows.getString("ticker"))
                         batch.setObject(1, id)
                         batch.setObject(2, rows.getObject("id"))
                         batch.setBigDecimal(3, rows.getBigDecimal("base_price_usd"))
