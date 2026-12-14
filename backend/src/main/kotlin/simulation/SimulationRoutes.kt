@@ -56,7 +56,7 @@ internal fun Route.simulationRoutes(
     }
 }
 
-private fun ApplicationCall.simulationOwner(): UUID =
+internal fun ApplicationCall.simulationOwner(): UUID =
     UUID.fromString(requireNotNull(principal<JWTPrincipal>()).payload.subject)
 
 private fun Simulation.toResponse() = SimulationResponse(

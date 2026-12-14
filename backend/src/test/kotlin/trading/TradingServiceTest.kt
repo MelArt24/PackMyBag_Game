@@ -265,7 +265,9 @@ class TradingServiceTest {
         val jdbc = TradingJdbc { sql, parameters ->
             when {
                 sql.startsWith("SELECT user_id") -> if (simulationExists) mapOf(
-                    "user_id" to userId, "ended_at" to now.atOffset(UTC).takeIf { archived },
+                    "user_id" to userId, "status" to if (archived) "LOST" else "ACTIVE",
+                    "current_day" to 1, "seed" to 42L, "market_trend" to "BULL",
+                    "market_trend_rate" to BigDecimal("0.01"), "market_trend_days_left" to 5,
                     "cash_balance_usd" to BigDecimal(cash),
                 ) else null
                 "FROM transactions WHERE" in sql -> if (previousExecution) executionRow(mapOf(
@@ -355,7 +357,8 @@ class TradingServiceTest {
             return stub { method, args ->
                 when (method) {
                     "next" -> (row != null && !read).also { read = true }
-                    "getObject", "getString", "getBigDecimal" -> requireNotNull(row).getValue(args[0] as String)
+                    "getObject", "getString", "getBigDecimal", "getInt", "getLong" ->
+                        requireNotNull(row).getValue(args[0] as String)
                     "close" -> null
                     else -> error("Unexpected result operation: $method")
                 }

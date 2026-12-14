@@ -9,6 +9,12 @@ import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.post
+import io.ktor.client.request.get
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.contentType
+import kotlinx.serialization.json.Json
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.config.MapApplicationConfig
 import io.ktor.server.routing.routing
@@ -32,7 +38,10 @@ import kotlin.test.assertNull
 
 class SimulationDatabaseTest {
     @Test
-    fun `concurrent creation leaves one active run and preserves history and progression`() {
+    fun `concurrent creation leaves one active run and preserves history and progression`() =
+        withDatabase(::verifyInitialization)
+
+    private fun withDatabase(verify: (HikariDataSource) -> Unit) {
         val jdbcUrl = System.getenv("SIMULATION_TEST_DB_JDBC_URL")
         assumeTrue("Set SIMULATION_TEST_DB_JDBC_URL to a disposable local PostgreSQL database", !jdbcUrl.isNullOrBlank())
         require(Regex("""jdbc:postgresql://(localhost|127\.0\.0\.1):[0-9]+/packmybag_simulation_test""").matches(requireNotNull(jdbcUrl))) {
@@ -52,11 +61,83 @@ class SimulationDatabaseTest {
                 config.schema = schema
                 HikariDataSource(config).use { pool ->
                     pool.execute(Files.readString(Path.of("../database/packmybag_schema.sql")))
-                    verifyInitialization(pool)
+                    verify(pool)
                 }
             } finally {
                 adminPool.execute("DROP SCHEMA $schema CASCADE")
             }
+        }
+    }
+
+    @Test
+    fun nextDayApiAndAtomicity() = withDatabase { pool ->
+        pool.execute(Files.readString(Path.of("../database/packmybag_seed.sql")))
+        val owner = UUID.randomUUID()
+        pool.execute("INSERT INTO users (id,nickname,email,password_hash) VALUES ('$owner','Owner','test@example.com','unused')")
+        val game = assertNotNull(SimulationRepository(pool).create(owner) { 42L }).id
+        val tokens = AccessTokens(testSigningConfig())
+        val token = tokens.issue(owner, UUID.randomUUID(), Instant.now())
+        val other = tokens.issue(UUID.randomUUID(), UUID.randomUUID(), Instant.now())
+        val path = "/games/$game"
+        val key = UUID.randomUUID()
+        fun snapshot() = listOf("simulation_runs", "game_asset_states", "game_price_history", "game_daily_reports")
+            .map { pool.read("SELECT jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t))::text FROM $it t") }
+        testApplication {
+            environment { config = MapApplicationConfig() }
+            application {
+                configureSecurity(tokens)
+                configureSerialization()
+                configureStatusPages()
+                routing { marketRoutes(MarketRepository(pool)) }
+            }
+            suspend fun next(id: UUID, day: Int, auth: String = token) = client.post("$path/next-day") {
+                bearerAuth(auth)
+                contentType(ContentType.Application.Json)
+                setBody("""{"clientRequestId":"$id","expectedDay":$day}""")
+            }
+            suspend fun quotes() = Json.decodeFromString<List<Quote>>(
+                client.get("$path/market") { bearerAuth(token) }.bodyAsText())
+            assertEquals(HttpStatusCode.Unauthorized, client.get("$path/market").status)
+            assertEquals(HttpStatusCode.BadRequest, client.post("$path/next-day") {
+                bearerAuth(token)
+                contentType(ContentType.Application.Json)
+                setBody("{}")
+            }.status)
+            val initial = quotes()
+            assertEquals(20, initial.size)
+            assertEquals("0.00", initial.first().changeUsd)
+            val history = "$path/market/${initial.first().assetId}/history"
+            for (url in listOf("$path/market", history)) {
+                assertEquals(HttpStatusCode.NotFound, client.get(url) { bearerAuth(other) }.status)
+            }
+            assertEquals(HttpStatusCode.NotFound, next(key, 1, other).status)
+            val before = snapshot()
+            pool.execute("ALTER TABLE game_daily_reports ADD CONSTRAINT fail_report CHECK (completed_day <> 1)")
+            assertEquals(HttpStatusCode.InternalServerError, next(key, 1).status)
+            assertEquals(before, snapshot())
+            pool.execute("ALTER TABLE game_daily_reports DROP CONSTRAINT fail_report")
+            val retries = coroutineScope { List(3) { async { next(key, 1) } }.awaitAll() }
+            retries.forEach { assertEquals(HttpStatusCode.OK, it.status) }
+            val first = retries.map { it.bodyAsText() }.distinct().single()
+            assertEquals(HttpStatusCode.NotFound, next(key, 1, other).status)
+            assertEquals(2, Json.decodeFromString<DailyReport>(first).currentDay)
+            assertEquals(HttpStatusCode.Conflict, next(key, 2).status)
+            assertEquals(HttpStatusCode.Conflict, next(UUID.randomUUID(), 1).status)
+            val results = coroutineScope { List(2) { async { next(UUID.randomUUID(), 2).status } }.awaitAll() }
+            assertEquals(setOf(HttpStatusCode.OK, HttpStatusCode.Conflict), results.toSet())
+            assertEquals(first, next(key, 1).bodyAsText())
+            assertEquals("2", pool.read("SELECT count(*) FROM game_daily_reports"))
+            assertEquals("60", pool.read("SELECT count(*) FROM game_price_history"))
+            val points = Json.decodeFromString<List<PricePoint>>(client.get(history) { bearerAuth(token) }.bodyAsText())
+            assertEquals(listOf(0, 1, 2), points.map { it.day })
+            assertEquals(initial.first().priceUsd, points.first().priceUsd)
+            val quote = quotes().first()
+            assertEquals(quote.priceUsd, points.last().priceUsd)
+            assertEquals(quote.changeUsd, (quote.priceUsd.toBigDecimal() - points[1].priceUsd.toBigDecimal()).toPlainString())
+            pool.execute("UPDATE simulation_runs SET current_day = 59")
+            assertEquals(HttpStatusCode.OK, next(UUID.randomUUID(), 59).status)
+            assertEquals(HttpStatusCode.Conflict, next(UUID.randomUUID(), 60).status)
+            assertEquals("60", pool.read("SELECT current_day FROM simulation_runs"))
         }
     }
 

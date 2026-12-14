@@ -20,6 +20,8 @@ import com.am24.registration.registrationRoutes
 import com.am24.simulation.SimulationRepository
 import com.am24.simulation.SimulationService
 import com.am24.simulation.simulationRoutes
+import com.am24.simulation.marketRoutes
+import com.am24.simulation.MarketRepository
 import com.am24.transactions.TransactionHistoryRepository
 import com.am24.transactions.transactionHistoryRoutes
 import io.ktor.server.application.*
@@ -48,6 +50,7 @@ fun Application.configureRouting() {
     configureRoutes(loginService::login, refreshService::refresh, registrationService::register, logoutService::logout)
     routing {
         simulationRoutes(simulationService::findActive, simulationService::create)
+        marketRoutes(MarketRepository(pool))
         transactionHistoryRoutes(transactionHistory::findActivePage)
         progressionRoutes(achievements::refresh)
     }

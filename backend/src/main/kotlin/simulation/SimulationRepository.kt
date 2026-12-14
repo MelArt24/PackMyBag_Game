@@ -6,7 +6,7 @@ import java.sql.ResultSet
 import com.am24.game.config.GameConfig
 import com.am24.game.config.MarketTrend
 import com.am24.game.market.GlobalTrend
-import java.time.OffsetDateTime
+import com.am24.game.market.Trend
 import java.util.UUID
 import javax.sql.DataSource
 
@@ -115,11 +115,14 @@ internal class SimulationRepository(private val dataSource: DataSource) {
 internal data class LockedSimulation(
     val userId: UUID,
     val active: Boolean,
-    val cashBalanceUsd: BigDecimal
+    val cashBalanceUsd: BigDecimal,
+    val day: Int,
+    val seed: Long,
+    val global: GlobalTrend,
 )
 
 internal fun Connection.lockSimulation(id: UUID): LockedSimulation? = prepareStatement(
-    "SELECT user_id, ended_at, cash_balance_usd " +
+    "SELECT user_id, status, cash_balance_usd, current_day, seed, market_trend, market_trend_rate, market_trend_days_left " +
          "FROM simulation_runs " +
          "WHERE id = ? FOR UPDATE",
 ).use { statement ->
@@ -127,8 +130,12 @@ internal fun Connection.lockSimulation(id: UUID): LockedSimulation? = prepareSta
     statement.executeQuery().use { rows ->
         if (rows.next()) LockedSimulation(
             rows.getObject("user_id", UUID::class.java),
-            rows.getObject("ended_at", OffsetDateTime::class.java) == null,
+            rows.getString("status") == "ACTIVE",
             rows.getBigDecimal("cash_balance_usd"),
+            rows.getInt("current_day"),
+            rows.getLong("seed"),
+            GlobalTrend(MarketTrend.valueOf(rows.getString("market_trend")),
+                Trend(rows.getBigDecimal("market_trend_rate"), rows.getInt("market_trend_days_left"))),
         ) else null
     }
 }
