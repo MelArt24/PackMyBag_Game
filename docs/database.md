@@ -3,18 +3,33 @@
 ## Initialization
 
 Use a separate, empty PostgreSQL 13+ database. Point GAME_DATABASE_URL at
-that database only. From the repository root run the following command.
+that database only. From the repository root, run the schema once, then
+load the game catalog. Stop if either command fails.
 
 ```sh
 psql -X -v ON_ERROR_STOP=1 "$GAME_DATABASE_URL" -f database/packmybag_schema.sql
+psql -X -v ON_ERROR_STOP=1 "$GAME_DATABASE_URL" -f database/packmybag_seed.sql
 ```
 
 The [schema](../database/packmybag_schema.sql) creates 17 tables in one
-transaction. It is a one-time bootstrap with no data migration or seeds.
-Leave the simulator database untouched. Skip its authentication migration
-and simulator seeds. Load the game catalog and achievements separately
-when available. Difficulty, event definitions and startup templates belong
-in server configuration.
+transaction. In PowerShell use "$env:GAME_DATABASE_URL" for the connection
+argument. Leave the simulator database, migrations and seeds untouched.
+
+The [game seed](../database/packmybag_seed.sql) loads 20 companies and
+10 achievements in a separate transaction. Rerun only the seed to refresh
+definitions by ticker and achievement code. It preserves existing IDs,
+activation flags, colors, unlocks and run data. It leaves unrelated rows
+in place. Verify a fresh database with the following queries.
+
+```sql
+SELECT count(*) FROM assets; -- 20
+SELECT count(*), sum(xp_reward) FROM achievements; -- 10, 360
+```
+
+[Server configuration](../backend/src/main/kotlin/game/config) defines
+balance, difficulty, events, startup templates and completion XP.
+The legacy achievement evaluator still uses simulator codes. Seeding
+definitions alone does not enable game achievement awards.
 
 PostgreSQL is authoritative. The transaction protocols below specify
 required backend behavior. The current [API](api.md) still describes
