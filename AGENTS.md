@@ -35,3 +35,15 @@ PackMyBag Game is a turn-based Android investment strategy game with virtual USD
 - After each completed code change, suggest a Conventional Commit message following the [Commit Message Rules](.agents/commit-messages.md). For non-trivial changes, include a body describing the motivation, solution, and resulting behavior or guarantees.
 - Communicate in Ukrainian. Keep code identifiers, technical documentation, and commit messages in English. Explain important decisions and trade-offs, offer hints when asked for guidance, and clarify significant ambiguities.
 - After implementation, summarize the changes, affected files, checks run, and any remaining limitations or next steps.
+
+### Autonomous Execution and Verification
+
+- Execute assigned tasks autonomously without requesting intermediate user approval.
+- Make implementation decisions within the assigned scope and follow the GDD.
+- Run all necessary commands, builds, compilation checks and supported unit tests independently.
+- Do not run tests requiring a real PostgreSQL instance, Docker or Testcontainers.
+- Do not start Docker containers or modify external databases.
+- Do not request user assistance for actions that can be completed independently.
+- Resolve implementation and compilation issues before reporting completion.
+- Report skipped tests, verification results and unresolved issues.
+- Do not commit or push changes unless explicitly requested.
