@@ -9,6 +9,8 @@ import com.am24.game.config.MarketTrend
 import com.am24.game.config.RiskLevel
 import com.am24.game.market.*
 import com.am24.game.config.Sector
+import com.am24.game.config.StartupTemplate
+import com.am24.ventures.*
 import java.math.BigDecimal
 import java.util.UUID
 import kotlin.test.*
@@ -22,7 +24,18 @@ class NextDayTest {
     private var state = MarketState(run.global, mapOf("ABC" to AssetState(BigDecimal.TEN, RiskLevel.LOW, trend, Sector.TECHNOLOGY)))
     private var saved: DailyReport? = null
     private val closes = mutableListOf<DayClose>()
+    private val ledger = mutableListOf<Offer>()
     private val tx = object : DayTransaction {
+        override val ventures = object : VentureStore {
+            override fun offers() = ledger.toList()
+            override fun publish(template: StartupTemplate, day: Int) {
+                ledger.add(Offer(UUID.randomUUID(), template, day, day + 2))
+            }
+            override fun complete(investment: Investment) {
+                val index = ledger.indexOfFirst { it.id == investment.order.offer }
+                ledger[index] = ledger[index].copy(investment = investment)
+            }
+        }
         override fun lock() = run
         override fun report(request: UUID) = saved?.takeIf { it.clientRequestId == request.toString() }
         override fun market(run: LockedSimulation) = state
@@ -41,6 +54,36 @@ class NextDayTest {
         val before = Triple(run, state, saved)
         assertEquals(code, assertFailsWith<GameError> { tx.advance(user, game, request, day) }.code)
         assertEquals(before, Triple(run, state, saved))
+    }
+
+    @Test fun publishesOnEntryAndReplaysWithoutGeneratingAgain() {
+        val report = tx.advance(owner, game, key, 12)
+        assertEquals(13, ledger.single().from)
+        assertNotNull(overview(run, ledger).offer)
+        assertEquals(report, tx.advance(owner, game, key, 12))
+        assertEquals(1, ledger.size)
+    }
+
+    @Test fun expensesPrecedePayoutAndSnapshotAndReplayIsInert() {
+        selectEvent(EventTemplate.UNEXPECTED_EXPENSES)
+        val id = UUID.randomUUID()
+        val order = Order(UUID.randomUUID(), id, 45, BigDecimal("200.00"))
+        val offer = Offer(id, StartupTemplate.CLOUD_NEST, 43, 45, Investment(UUID.randomUUID(), order, 49))
+        ledger.add(offer)
+        // Pick an expense day with a nonzero payout.
+        val seed = (0L..5000L).first {
+            RandomEventEngine.generate(it, 49, state, run.cashBalanceUsd)?.type == EventTemplate.UNEXPECTED_EXPENSES &&
+                offer.resolve(it, 49)!!.result!!.payout.signum() > 0
+        }
+        run = run.copy(seed = seed)
+        val first = tx.advance(owner, game, key, 49)
+        assertEquals("10.00", first.event?.cashLossUsd)
+        assertEquals(first.startupOutcomes.single().payoutUsd, closes.single().cash.toPlainString())
+        assertEquals(first.startupOutcomes, overview(run, ledger).completed)
+        assertNull(ledger.single().resolve(seed, 49))
+        saved = Json.decodeFromString<DailyReport>(Json.encodeToString(first))
+        assertEquals(first, tx.advance(owner, game, key, 49))
+        assertEquals(1, closes.size)
     }
 
     @Test fun completedDayControlsDifficultyAndPrices() {

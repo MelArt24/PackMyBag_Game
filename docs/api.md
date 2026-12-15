@@ -26,6 +26,8 @@ use the simulator model.
 | GET | [`/games/active`](#52-get-active-game) | Bearer access token | Implemented |
 | POST | [`/games`](#53-create-game) | Bearer access token | Implemented |
 | POST | [`/games/{gameId}/next-day`](#61-next-day) | Bearer access token | Implemented through Day 59 |
+| GET | [`/games/{gameId}/ventures`](#16-startup-investments) | Bearer access token | Implemented |
+| POST | [`/games/{gameId}/ventures/invest`](#16-startup-investments) | Bearer access token | Implemented |
 | GET | [`/games/{gameId}/market`](#62-market) | Bearer access token | Implemented |
 | GET | [`/games/{gameId}/market/{assetId}/history`](#63-price-history) | Bearer access token | Implemented |
 | POST | [`/trades`](#131-execute-trade) | Bearer access token | Implemented |
@@ -42,8 +44,6 @@ use the simulator model.
 Game creation uses fixed capital and initializes a separate market.
 Profile and achievements still reflect simulator progression.
 The [GDD](GDD.md) defines the intended behavior.
-
-Startup operations are pending.
 
 ## 3. Common Request and Response Models
 
@@ -352,7 +352,10 @@ price limit. The final price also reflects trends and volatility.
 `cashLossUsd` is a nonnegative two-place USD string capped at available
 cash, including `"0.00"`. Closing equity includes the event's effects.
 No future events, random seeds or hidden trends are returned.
-Startup payouts, progression and game results remain pending.
+The optional `startupOutcomes` array contains one completed investment
+per maturity on completedDay, using the shape in [section 16](#16-startup-investments).
+Missing means empty, including for older reports. Payouts are already in
+closing equity. Progression and game results remain pending.
 
 ### 6.2 Market
 
@@ -681,3 +684,59 @@ Include active achievements and inactive achievements the account previously
 unlocked. Inactive locked achievements are omitted. A locked item has an
 explicit JSON null in `unlockedAt`. `unlockedColor` is a `#RRGGBB` string or
 an explicit null if the catalog omits a color.
+
+## 16. Startup investments
+
+Both routes require a bearer token and a game UUID. Responses use
+`Cache-Control: no-store`. Unknown games and other owners' games return
+404 `GAME_NOT_FOUND`. A missing or invalid token returns 401.
+
+### GET /games/{gameId}/ventures
+
+200 returns the following fields scoped to this run, including archived history.
+
+- `currentDay` (integer) and `cashBalanceUsd` (decimal string).
+- `categories` includes ESTABLISHED, GROWTH and MOONSHOT. Each has
+  `category`, `firstDay`, `durationDays`, `success`, `partialLoss` and `failure`.
+  Each outcome contains decimal strings `probability` (fraction) and
+  `payoutMultiplier` (total return including principal).
+- `offer` is null for archived runs, used offers and days without an eligible
+  offer. Otherwise it contains `offerId` (UUID), `templateCode`, `name`,
+  `sector`, `category`, `availableFromDay`, `availableUntilDay` and
+  `lastInvestmentDay`. The three-day window is inclusive. The last eligible
+  investment day may be earlier to allow maturity by Day 60. Check cash and
+  the active limit separately.
+- `active` contains receipts in offer order. `completed` contains objects
+  with `investment` (receipt), `outcome` (SUCCESS, PARTIAL_LOSS or FAILURE)
+  and `payoutUsd` (two-decimal string), also in offer order.
+
+### POST /games/{gameId}/ventures/invest
+
+Send a JSON object with exactly these fields.
+
+```json
+{
+  "clientRequestId": "fe428e34-ea0d-4fec-9c8b-b8ee486fc883",
+  "offerId": "567aaec6-2619-47d5-9b50-5965f597fa4a",
+  "expectedDay": 13,
+  "amountUsd": "250.00"
+}
+```
+
+Use canonical UUIDs, an integer day from 1 through 60 and a plain USD
+string with 1?4 integer digits and up to two fractional digits ($100?3000).
+200 returns an immutable receipt with `investmentId`, `clientRequestId`,
+`offerId`, `templateCode`, `name`, `category`, `investedDay`, `maturityDay`
+and `amountUsd` (two decimals). Retrying the same normalized order within
+the game returns that receipt even after settlement or archival. No fee or
+early withdrawal. Each offer accepts one investment. At most three can be active.
+
+Game errors use `{"error":"CODE"}`.
+
+| Status | Codes |
+|---|---|
+| 400 | INVALID_REQUEST, INVALID_AMOUNT |
+| 409 | REQUEST_ID_REUSED, GAME_INACTIVE, STALE_DAY, OFFER_UNAVAILABLE (including used, foreign or too late) |
+| 422 | INSUFFICIENT_CASH, INVESTMENT_LIMIT |
+
+Day 60 maturities are valid but remain locked until Day 60 closure ships.

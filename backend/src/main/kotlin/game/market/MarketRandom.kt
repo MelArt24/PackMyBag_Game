@@ -6,7 +6,7 @@ import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.SplittableRandom
 
-internal enum class Mechanic { GLOBAL, COMPANY, VOLATILITY, EVENT }
+internal enum class Mechanic { GLOBAL, COMPANY, VOLATILITY, EVENT, STARTUP_OFFER, STARTUP_OUTCOME }
 
 internal class MarketRandom(seed: Long, day: Int, mechanic: Mechanic, ticker: String = "") {
     private val random: SplittableRandom

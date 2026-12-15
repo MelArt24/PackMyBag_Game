@@ -66,6 +66,4 @@ object StartupConfig {
     val commissionRate = BigDecimal.ZERO
     val minimumInvestmentUsd = BigDecimal("100.00")
     val maximumInvestmentUsd = BigDecimal("3000.00")
-
-    // Open: whether and when an offer may reuse a template in the same run.
 }

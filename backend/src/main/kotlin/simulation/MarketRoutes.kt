@@ -14,13 +14,13 @@ import java.util.UUID
 @Serializable
 private data class NextDayRequest(val clientRequestId: String, val expectedDay: Int)
 
-private fun String?.asId(): UUID {
+internal fun String?.asId(): UUID {
     val id = this?.let { runCatching { UUID.fromString(it) }.getOrNull() }
     if (id == null || !id.toString().equals(this, ignoreCase = true)) throw GameError("INVALID_REQUEST")
     return id
 }
 
-private suspend inline fun <reified T : Any> ApplicationCall.marketResponse(
+internal suspend inline fun <reified T : Any> ApplicationCall.marketResponse(
     action: (UUID, UUID) -> T,
 ) {
     response.header(HttpHeaders.CacheControl, "no-store")
@@ -29,7 +29,8 @@ private suspend inline fun <reified T : Any> ApplicationCall.marketResponse(
     } catch (error: GameError) {
         val status = when (error.code) {
             "GAME_NOT_FOUND", "HISTORY_NOT_FOUND" -> HttpStatusCode.NotFound
-            "INVALID_REQUEST" -> HttpStatusCode.BadRequest
+            "INVALID_REQUEST", "INVALID_AMOUNT" -> HttpStatusCode.BadRequest
+            "INSUFFICIENT_CASH", "INVESTMENT_LIMIT" -> HttpStatusCode.UnprocessableEntity
             else -> HttpStatusCode.Conflict
         }
         respond(status, mapOf("error" to error.code))

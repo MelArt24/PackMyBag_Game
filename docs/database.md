@@ -162,9 +162,9 @@ valuation. The signed effect_pct is the applied event component after
 difficulty scaling and before the combined daily price cap. Bankruptcy
 stores -1 and marks the market entry BANKRUPT. Expenses store the actual
 cash debit. Events, closing snapshots, cash, prices and reports commit
-atomically. Startups, progression and Day 60 resolution remain pending.
+atomically with startup settlements and offers. Progression and Day 60 resolution remain pending.
 
-Trading and portfolio valuations use HALF_UP. Rounding for
-startup payouts remains open. Startup template reuse and the
-extended report JSON contract remain open. Balance values are provisional.
+Trading, portfolio valuations and startup payouts use HALF_UP.
+Templates may repeat after an intervening offer. The investment request
+key and normalized order fields support replay without a separate table. Balance values are provisional.
 Revisit SQL amount checks if the configured limits change.

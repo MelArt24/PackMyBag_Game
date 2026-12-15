@@ -5,6 +5,7 @@ import com.am24.portfolio.*
 import com.am24.trading.TradingRepository
 import com.am24.trading.TradingService
 import com.am24.trading.tradingRoutes
+import com.am24.ventures.*
 import com.am24.database.createDatabasePool
 import com.am24.login.LoginRepository
 import com.am24.login.LoginService
@@ -55,6 +56,8 @@ fun Application.configureRouting() {
     routing {
         simulationRoutes(simulationService::findActive, simulationService::create)
         marketRoutes(MarketRepository(pool))
+        val ventures = VentureRepository(pool)
+        ventureRoutes(ventures::list, ventures::submit)
         tradingRoutes(TradingService(TradingRepository(pool))::execute)
         val portfolio = PortfolioService(PortfolioRepository(pool))
         portfolioRoutes(portfolio::find)

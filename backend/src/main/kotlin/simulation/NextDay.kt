@@ -8,6 +8,7 @@ import com.am24.game.events.RandomEventEngine
 import com.am24.game.market.MarketSimulationEngine
 import com.am24.game.market.MarketState
 import com.am24.portfolio.ClosingEquity
+import com.am24.ventures.*
 import kotlinx.serialization.Serializable
 import java.math.BigDecimal
 import java.util.UUID
@@ -25,6 +26,7 @@ internal data class DailyReport(
     val currentDifficulty: String? = null,
     val difficultyChanged: Boolean? = null,
     val event: EventReport? = null,
+    val startupOutcomes: List<CompletedInvestment> = emptyList(),
 )
 
 @Serializable
@@ -41,6 +43,7 @@ internal class GameError(val code: String) : RuntimeException(code)
 internal data class DayClose(val market: MarketState, val cash: BigDecimal, val event: GameEvent?)
 
 internal interface DayTransaction {
+    val ventures: VentureStore
     fun lock(): LockedSimulation?
     fun report(request: UUID): DailyReport?
     fun market(run: LockedSimulation): MarketState
@@ -64,7 +67,19 @@ internal fun DayTransaction.advance(owner: UUID, game: UUID, request: UUID, expe
         run.seed, run.day, current, event?.modifiers(current).orEmpty(),
         bankruptcy = event?.takeIf { it.type == EventTemplate.BANKRUPTCY }?.ticker,
     )
-    val cash = run.cashBalanceUsd - (event?.cashLossUsd ?: BigDecimal.ZERO)
+    val offers = ventures.offers()
+    var cash = run.cashBalanceUsd - (event?.cashLossUsd ?: BigDecimal.ZERO)
+    val outcomes = offers.mapNotNull { offer ->
+        val resolved = offer.resolve(run.seed, run.day) ?: return@mapNotNull null
+        ventures.complete(resolved)
+        cash += requireNotNull(resolved.result).payout
+        resolved.completed(offer.template)
+    }
+    val entering = run.day + 1
+    nextTemplate(run.seed, entering, offers.lastOrNull()?.template)?.let { template ->
+        check(offers.none { entering in it.from..it.until })
+        ventures.publish(template, entering)
+    }
     val equity = closeMarket(DayClose(closing, cash, event), run)
     val completed = DifficultyConfig.forDay(run.day)
     val next = DifficultyConfig.forDay(run.day + 1)
@@ -74,6 +89,7 @@ internal fun DayTransaction.advance(owner: UUID, game: UUID, request: UUID, expe
         next.name, completed != next,
         event?.let { EventReport(it.type.name, it.ticker, it.sector?.name,
             it.effectRate?.toPlainString(), it.cashLossUsd?.toPlainString()) },
+        outcomes,
     )
     save(result)
     return result

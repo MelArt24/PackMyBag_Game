@@ -8,7 +8,7 @@ HTTP requests and session storage. Ktor routes authenticate requests and
 delegate work to services and repositories backed by PostgreSQL over JDBC.
 
 [Routing.kt](../backend/src/main/kotlin/Routing.kt) registers authentication,
-game creation and lookup, Basic Next Day, market reads, trading, transaction history, profile and achievements.
+game creation and lookup, Basic Next Day, market reads, trading, startup investments, transaction history, profile and achievements.
 Portfolio and portfolio history are available for active and archived games.
 See the [API reference](api.md) for availability and adaptation notes.
 
@@ -164,6 +164,29 @@ guide implementation. The full turn cycle is still pending.
   and authentication sessions.
 - Only Next Day advances time. Prices, transactions, startup maturities
   and portfolio snapshots use game days. No background job advances a run.
+
+### Startup investments
+
+VentureRepository serializes reads and writes on the same simulation row
+as trading and Next Day. Ownership precedes run-scoped request replay.
+A single joined read covers at most 15 offer windows, keeping the active
+count, prior template and immutable receipts consistent. A successful new
+order debits cash and inserts ACTIVE principal in one transaction. Existing
+portfolio reads include that principal at cost.
+
+Next Day publishes on entry to Days 13, 16, ?, 55. STARTUP_OFFER samples
+uniformly from unlocked templates that can mature by Day 60, excluding the
+previous template. Three-day windows never overlap. Day 58 has no eligible
+term. The last usable day is the earlier of window end and 61 minus term.
+Maturity is invested day plus term minus one.
+
+After expenses, before closing valuation, STARTUP_OUTCOME draws once per
+due investment using the completed day and the offer start day in the
+ticker slot. This keeps outcomes independent of UUID generation, market
+events and row order. A guarded ACTIVE update records the outcome and
+gross HALF_UP payout. Cash, released principal, new offers, snapshot and
+public report commit together. Replay reads the saved report before any
+draw or write. Day 60 closure is pending Game Resolution.
 
 ### Concurrent actions and retries
 

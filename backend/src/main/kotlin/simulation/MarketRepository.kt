@@ -28,22 +28,25 @@ internal data class Quote(
 @Serializable
 internal data class PricePoint(val day: Int, val priceUsd: String)
 
-internal class MarketRepository(private val pool: DataSource) {
-    suspend fun next(owner: UUID, game: UUID, request: UUID, day: Int) = withContext(Dispatchers.IO) {
-        pool.connection.use { db ->
-            db.transactionIsolation = Connection.TRANSACTION_READ_COMMITTED
-            db.autoCommit = false
-            try {
-                val result = JdbcDay(db, game).advance(owner, game, request, day)
-                ensureActive()
-                db.commit()
-                result
-            } catch (failure: Throwable) {
-                runCatching { db.rollback() }.onFailure { failure.addSuppressed(it) }
-                throw failure
-            }
+internal suspend fun <T> DataSource.gameTransaction(action: (Connection) -> T) = withContext(Dispatchers.IO) {
+    connection.use { db ->
+        db.transactionIsolation = Connection.TRANSACTION_READ_COMMITTED
+        db.autoCommit = false
+        try {
+            val result = action(db)
+            ensureActive()
+            db.commit()
+            result
+        } catch (failure: Throwable) {
+            runCatching { db.rollback() }.onFailure { failure.addSuppressed(it) }
+            throw failure
         }
     }
+}
+
+internal class MarketRepository(private val pool: DataSource) {
+    suspend fun next(owner: UUID, game: UUID, request: UUID, day: Int) =
+        pool.gameTransaction { db -> JdbcDay(db, game).advance(owner, game, request, day) }
 
     suspend fun quotes(owner: UUID, game: UUID) = withContext(Dispatchers.IO) {
         pool.connection.use { db ->
@@ -103,6 +106,7 @@ internal class MarketRepository(private val pool: DataSource) {
 private class JdbcDay(private val db: Connection, private val game: UUID) : DayTransaction {
     private val ids = mutableMapOf<String, UUID>()
 
+    override val ventures = com.am24.ventures.JdbcVentures(db, game)
     override fun lock() = db.lockSimulation(game)
 
     override fun report(request: UUID) = db.prepareStatement(
