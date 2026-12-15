@@ -124,9 +124,9 @@ private fun HistoryPlot(history: List<PricePoint>) {
     val model = remember(history) { CartesianChartModelProducer() }
     val dayFormat = stringResource(R.string.game_event_day)
     val locale = LocalConfiguration.current.locales[0]
-    val bottom = remember(points, dayFormat, locale) {
+    val bottom = remember(dayFormat, locale) {
         CartesianValueFormatter { _, x, _ ->
-            points[x.roundToInt()]?.let { String.format(locale, dayFormat, it.day) }.orEmpty()
+            String.format(locale, dayFormat, x.roundToInt())
         }
     }
     val usd = remember(locale) {
