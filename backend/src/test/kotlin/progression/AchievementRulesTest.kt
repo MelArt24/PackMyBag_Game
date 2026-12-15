@@ -1,10 +1,8 @@
 package com.am24.progression
 
-import com.am24.portfolio.QuoteStatus
 import com.am24.portfolio.Portfolio
 import com.am24.portfolio.PortfolioHolding
 import com.am24.portfolio.PortfolioPosition
-import com.am24.portfolio.ValuationStatus
 import com.am24.progression.AchievementCode.*
 import java.math.BigDecimal.ZERO
 import java.time.Duration
@@ -34,7 +32,7 @@ class AchievementRulesTest {
         val ignored = listOf(holding("0"), holding("-1"), holdings.first())
         val expected = listOf(emptySet(), setOf(DIVERSIFIED), setOf(DIVERSIFIED), setOf(DIVERSIFIED, PORTFOLIO_BUILDER))
         for ((index, count) in (2..5).withIndex()) {
-            val portfolio = valuation("100", ValuationStatus.UNAVAILABLE).copy(holdings = holdings.take(count) + ignored)
+            val portfolio = valuation("100").copy(holdings = holdings.take(count) + ignored)
             assertEquals(expected[index], AchievementRules.diversification(portfolio))
         }
     }
@@ -53,9 +51,6 @@ class AchievementRulesTest {
         for ((total, expected) in cases) {
             assertEquals(expected, AchievementRules.performance(valuation(total)), total)
         }
-        assertEquals(emptySet(), AchievementRules.performance(valuation("130", ValuationStatus.STALE_QUOTES)))
-        assertEquals(emptySet(), AchievementRules.performance(valuation("85", ValuationStatus.STALE_QUOTES)))
-        assertEquals(emptySet(), AchievementRules.performance(valuation("130", ValuationStatus.UNAVAILABLE)))
     }
 
     @Test
@@ -70,15 +65,13 @@ class AchievementRulesTest {
     }
 
     private fun holding(quantity: String): PortfolioHolding {
-        val position = PortfolioPosition(UUID.randomUUID(), "TEST", "Test", quantity.toBigDecimal(), ZERO)
-        return PortfolioHolding(position, null, ZERO, null, null, null, null, QuoteStatus.UNAVAILABLE)
+        val position = PortfolioPosition(UUID.randomUUID(), "TEST", "Test", quantity.toBigDecimal(), ZERO, ZERO, "BANKRUPT")
+        return PortfolioHolding(position, ZERO, ZERO, ZERO, null)
     }
 }
 
-internal fun valuation(total: String, status: ValuationStatus = ValuationStatus.COMPLETE): Portfolio {
-    val initial = "100".toBigDecimal()
-    val cash = "70".toBigDecimal()
-    val value = total.toBigDecimal().takeUnless { status == ValuationStatus.UNAVAILABLE }
-    return Portfolio(UUID.randomUUID(), initial, cash, value?.minus(cash), value, value?.minus(initial),
-        null, status, Instant.EPOCH, emptyList())
+internal fun valuation(total: String): Portfolio {
+    val state = com.am24.portfolio.PortfolioState(UUID.randomUUID(), "100".toBigDecimal(),
+        total.toBigDecimal(), emptyList(), ZERO, ZERO, 1)
+    return com.am24.portfolio.calculatePortfolio(state)
 }

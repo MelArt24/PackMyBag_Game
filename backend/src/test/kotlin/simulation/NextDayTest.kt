@@ -1,5 +1,6 @@
 package com.am24.simulation
 
+import com.am24.portfolio.ClosingEquity
 import com.am24.game.config.MarketTrend
 import com.am24.game.config.RiskLevel
 import com.am24.game.market.*
@@ -19,8 +20,11 @@ class NextDayTest {
         override fun lock() = run
         override fun report(request: UUID) = saved?.takeIf { it.clientRequestId == request.toString() }
         override fun market(run: LockedSimulation) = state
-        override fun save(state: MarketState, report: DailyReport) {
+        override fun closeMarket(state: MarketState, owner: UUID, day: Int): ClosingEquity {
             this@NextDayTest.state = state
+            return ClosingEquity(BigDecimal("99.00"), BigDecimal("-1.00"))
+        }
+        override fun save(report: DailyReport) {
             run = run.copy(day = report.currentDay)
             saved = report
         }
@@ -37,6 +41,8 @@ class NextDayTest {
         val report = tx.advance(owner, game, key, 12)
         assertEquals(expected, state)
         assertEquals(13, run.day)
+        assertEquals("99.00", report.equityUsd)
+        assertEquals("-1.00", report.equityChangeUsd)
         assertEquals("BEGINNER", report.completedDifficulty)
         assertEquals("INVESTOR", tx.advance(owner, game, UUID.randomUUID(), 13).completedDifficulty)
     }

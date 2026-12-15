@@ -1,6 +1,5 @@
 package com.am24.progression
 
-import com.am24.portfolio.ValuationStatus
 import com.am24.progression.AchievementCode.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -30,9 +29,9 @@ class AchievementEngineTest {
         engine.simulationCreated(user)
         assertEquals(20, engine.refresh(user).progress.totalXp)
 
-        active = valuation("100", ValuationStatus.UNAVAILABLE) to now.minus(Duration.ofDays(7))
+        active = valuation("100") to now.minus(Duration.ofDays(7))
         assertEquals(120, engine.refresh(user).progress.totalXp)
-        active = valuation("100", ValuationStatus.UNAVAILABLE) to now
+        active = valuation("100") to now
         assertEquals(120, engine.refresh(user).progress.totalXp)
         assertEquals(setOf(ACCOUNT_OPENED.name, PATIENT_INVESTOR.name), store.unlockedCodes())
     }
@@ -49,11 +48,11 @@ class AchievementEngineTest {
     }
 
     @Test
-    fun snapshotChecksDurationWithoutQuotesAndUsesOnlyCompleteValuations() = runBlocking {
+    fun snapshotChecksDurationAndPerformance() = runBlocking {
         val startedAt = now.minus(Duration.ofDays(30))
-        engine.snapshotCaptured(user, startedAt, valuation("125", ValuationStatus.STALE_QUOTES).copy(valuedAt = now))
+        engine.snapshotCaptured(user, startedAt, valuation("100"))
         assertEquals(setOf(PATIENT_INVESTOR.name, LONG_TERM_INVESTOR.name), store.unlockedCodes())
-        engine.snapshotCaptured(user, startedAt, valuation("125").copy(valuedAt = now))
+        engine.snapshotCaptured(user, startedAt, valuation("125"))
         assertEquals(1200, store.readProgression(user).progress.totalXp)
     }
 

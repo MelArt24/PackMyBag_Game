@@ -1,6 +1,14 @@
 package com.am24.simulation
 
 import com.am24.AccessTokens
+import com.am24.portfolio.PortfolioRepository
+import com.am24.portfolio.PortfolioService
+import com.am24.trading.TradeCommand
+import com.am24.trading.TradeSide
+import com.am24.trading.TradingRepository
+import com.am24.trading.TradingService
+import com.am24.transactions.TransactionHistoryRepository
+import kotlinx.coroutines.runBlocking
 import com.am24.configureSecurity
 import com.am24.configureSerialization
 import com.am24.configureStatusPages
@@ -80,7 +88,7 @@ class SimulationDatabaseTest {
         val other = tokens.issue(UUID.randomUUID(), UUID.randomUUID(), Instant.now())
         val path = "/games/$game"
         val key = UUID.randomUUID()
-        fun snapshot() = listOf("simulation_runs", "game_asset_states", "game_price_history", "game_daily_reports")
+        fun snapshot() = listOf("simulation_runs", "game_asset_states", "game_price_history", "portfolio_snapshots", "game_daily_reports")
             .map { pool.read("SELECT jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t))::text FROM $it t") }
         testApplication {
             environment { config = MapApplicationConfig() }
@@ -120,13 +128,17 @@ class SimulationDatabaseTest {
             retries.forEach { assertEquals(HttpStatusCode.OK, it.status) }
             val first = retries.map { it.bodyAsText() }.distinct().single()
             assertEquals(HttpStatusCode.NotFound, next(key, 1, other).status)
-            assertEquals(2, Json.decodeFromString<DailyReport>(first).currentDay)
+            val report = Json.decodeFromString<DailyReport>(first)
+            assertEquals(2, report.currentDay)
+            assertEquals("10000.00", report.equityUsd)
+            assertEquals("0.00", report.equityChangeUsd)
             assertEquals(HttpStatusCode.Conflict, next(key, 2).status)
             assertEquals(HttpStatusCode.Conflict, next(UUID.randomUUID(), 1).status)
             val results = coroutineScope { List(2) { async { next(UUID.randomUUID(), 2).status } }.awaitAll() }
             assertEquals(setOf(HttpStatusCode.OK, HttpStatusCode.Conflict), results.toSet())
             assertEquals(first, next(key, 1).bodyAsText())
             assertEquals("2", pool.read("SELECT count(*) FROM game_daily_reports"))
+            assertEquals("3", pool.read("SELECT count(*) FROM portfolio_snapshots"))
             assertEquals("60", pool.read("SELECT count(*) FROM game_price_history"))
             val points = Json.decodeFromString<List<PricePoint>>(client.get(history) { bearerAuth(token) }.bodyAsText())
             assertEquals(listOf(0, 1, 2), points.map { it.day })
@@ -138,6 +150,64 @@ class SimulationDatabaseTest {
             assertEquals(HttpStatusCode.OK, next(UUID.randomUUID(), 59).status)
             assertEquals(HttpStatusCode.Conflict, next(UUID.randomUUID(), 60).status)
             assertEquals("60", pool.read("SELECT current_day FROM simulation_runs"))
+        }
+    }
+
+    @Test
+    fun portfolioSnapshotsAndArchivedOwnership() = withDatabase { pool ->
+        pool.execute(Files.readString(Path.of("../database/packmybag_seed.sql")))
+        val owner = UUID.randomUUID()
+        val other = UUID.randomUUID()
+        pool.execute("INSERT INTO users (id,nickname,email,password_hash) VALUES ('$owner','Owner','test@example.com','unused')")
+        val games = SimulationRepository(pool)
+        val game = assertNotNull(games.create(owner) { 42L }).id
+        val asset = UUID.fromString(pool.read("SELECT id FROM assets ORDER BY ticker LIMIT 1"))
+        val portfolio = PortfolioService(PortfolioRepository(pool))
+        val trades = TradingService(TradingRepository(pool))
+        val transactions = TransactionHistoryRepository(pool)
+        val market = MarketRepository(pool)
+        runBlocking {
+            val initial = assertNotNull(portfolio.history(owner, null))
+            assertEquals(0, initial.points.single().gameDay)
+            assertEquals("10000.00", initial.points.single().equityUsd)
+            val buy = TradeCommand(UUID.randomUUID(), game, asset, TradeSide.BUY, BigDecimal("1.5"), 1)
+            trades.execute(owner, buy)
+            assertEquals(initial, portfolio.history(owner, game))
+            val report = market.next(owner, game, UUID.randomUUID(), 1)
+            val closing = assertNotNull(portfolio.find(owner, game))
+            assertEquals(closing.equityUsd.toPlainString(), report.equityUsd)
+            assertEquals(closing.totalPnlUsd.toPlainString(), report.equityChangeUsd)
+            val history = assertNotNull(portfolio.history(owner, game))
+            assertEquals(listOf(0, 1), history.points.map { it.gameDay })
+            assertEquals(report.equityUsd, history.points.last().equityUsd)
+            val sale = trades.execute(owner, buy.copy(clientRequestId = UUID.randomUUID(), side = TradeSide.SELL,
+                quantity = BigDecimal("0.5"), expectedDay = 2)).trade
+            assertEquals(history, portfolio.history(owner, game))
+            pool.execute("""
+                INSERT INTO startup_offers (simulation_id,template_code,category,available_from_day,available_until_day)
+                VALUES ('$game','a','GROWTH',1,1), ('$game','b','GROWTH',2,2);
+                INSERT INTO startup_investments (simulation_id,offer_id,client_request_id,amount_usd,invested_day,maturity_day)
+                SELECT simulation_id,id,gen_random_uuid(),100,2,5 FROM startup_offers WHERE template_code='b';
+                INSERT INTO startup_investments (simulation_id,offer_id,client_request_id,amount_usd,invested_day,maturity_day,
+                    status,outcome,payout_usd)
+                SELECT simulation_id,id,gen_random_uuid(),200,1,2,'RESOLVED','FAILURE',0
+                FROM startup_offers WHERE template_code='a';
+                UPDATE game_asset_states SET price_usd=0, status='BANKRUPT' WHERE asset_id='$asset' AND simulation_id='$game';
+                UPDATE simulation_runs SET status='LOST', ended_at=now(), final_value_usd=cash_balance_usd+100,
+                    completion_xp=0 WHERE id='$game';
+            """.trimIndent())
+            val active = assertNotNull(games.create(owner) { 77L }).id
+            assertEquals(active, assertNotNull(portfolio.find(owner, null)).state.simulationId)
+            val archived = assertNotNull(portfolio.find(owner, game))
+            assertEquals(BigDecimal("100.00"), archived.state.lockedCapitalUsd)
+            assertEquals(sale.realizedPnlUsd, archived.state.realizedPnlUsd)
+            assertEquals(BigDecimal("0.00"), archived.holdings.single().marketValueUsd)
+            assertEquals(history, portfolio.history(owner, game))
+            assertEquals(2, assertNotNull(transactions.findPage(owner, game, 20, 0)).transactions.size)
+            assertEquals(0, assertNotNull(transactions.findPage(owner, null, 20, 0)).transactions.size)
+            assertNull(portfolio.find(other, game))
+            assertNull(portfolio.history(other, game))
+            assertNull(transactions.findPage(other, game, 20, 0))
         }
     }
 

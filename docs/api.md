@@ -29,6 +29,8 @@ use the simulator model.
 | GET | [`/games/{gameId}/market`](#62-market) | Bearer access token | Implemented |
 | GET | [`/games/{gameId}/market/{assetId}/history`](#63-price-history) | Bearer access token | Implemented |
 | POST | [`/trades`](#131-execute-trade) | Bearer access token | Implemented |
+| GET | [`/portfolio`](#14-portfolio) | Bearer access token | Implemented |
+| GET | [`/portfolio/history`](#14-portfolio) | Bearer access token | Implemented |
 | GET | [`/transactions`](#132-list-transactions) | Bearer access token | Implemented |
 | GET | [`/profile`](#151-get-profile) | Bearer access token | Implemented, needs adaptation |
 | GET | [`/achievements`](#152-list-achievements) | Bearer access token | Implemented, needs adaptation |
@@ -41,8 +43,7 @@ Game creation uses fixed capital and initializes a separate market.
 Profile and achievements still reflect simulator progression.
 The [GDD](GDD.md) defines the intended behavior.
 
-Portfolio and startup operations are
-unavailable. Their game contracts are pending.
+Startup operations are pending.
 
 ## 3. Common Request and Response Models
 
@@ -299,7 +300,9 @@ POST `/games/{gameId}/next-day` accepts JSON with a UUID and an integer day.
   "completedDay":12,
   "currentDay":13,
   "completedDifficulty":"BEGINNER",
-  "marketTrend":"BULL"
+  "marketTrend":"BULL",
+  "equityUsd":"10125.50",
+  "equityChangeUsd":"-12.20"
 }
 ```
 
@@ -314,8 +317,12 @@ Use a new ID for each new day. Conflicts return 409 with an `error` string.
 | STALE_DAY | The expected day differs from the current day. |
 | RESOLUTION_PENDING | Day 59 can advance to Day 60. Completing Day 60 is blocked until Game Resolution ships. Day 61 never exists. |
 
-Only market prices and trends resolve. No events, portfolio valuation,
-startup payouts, progression or game results are included.
+New reports include closing `equityUsd` and signed `equityChangeUsd` in USD
+with two decimal places. The change compares the completed day with the
+immediately preceding snapshot, including Day 0 for Day 1. A missing prior
+snapshot in an upgraded game leaves the change unavailable. Legacy reports
+can lack both fields. Clients should handle absent or null values.
+Events, startup payouts, progression and game results remain pending.
 
 ### 6.2 Market
 
@@ -447,15 +454,16 @@ Validation errors contain `error` and `code` strings.
 ### 13.2 List Transactions
 
 The endpoint uses a Bearer access token and has no request body. The
-backend selects the active simulation for the user identified by the token.
-Archived simulations are outside this contract. The 200 and 404 responses
+backend selects the active simulation by default. Pass `simulationId` for a
+specific owned game, including archived games. See [game selection](#14-portfolio). The 200 and 404 responses
 use `Cache-Control: no-store`.
 
 | Status | Response |
 |---|---|
 | 200 | The endpoint's JSON response below |
 | 401 | Bearer challenge for a missing, invalid, or expired token |
-| 404 | `{"error":"Active simulation not found"}` |
+| 400 | Invalid pagination or simulation ID |
+| 404 | `{"error":"Active simulation not found"}` or `{"error":"Simulation not found"}` for explicit IDs |
 | 500 | Standard server error response |
 
 Quantity, unit price and USD amounts are decimal strings with 6, 2
@@ -520,9 +528,62 @@ before returning the page.
    Remove the token and expect 401. Use a token from an account without
    an active simulation and expect 404 with `Cache-Control: no-store`.
 
-With seeded data, verify that only the authenticated user's active run
+With seeded data, verify that only the authenticated user's selected run
 appears, including fully sold positions and inactive assets. Check ordering
 by descending transaction ID for equal days and timestamps.
+
+## 14. Portfolio
+
+`GET /portfolio`, `GET /portfolio/history` and `GET /transactions` require
+a Bearer access token. Omit `simulationId` to select the active game or
+supply one canonical UUID for an owned active or archived game. Empty,
+malformed or repeated IDs return 400 with
+`{"error":"Invalid simulationId","code":"INVALID_SIMULATION_ID"}`.
+Missing or invalid credentials return 401. No active game returns 404
+with `{"error":"Active simulation not found"}`. Unknown and foreign IDs both
+return 404 with `{"error":"Simulation not found"}`. Responses with status
+200 or 404 use `Cache-Control: no-store`.
+
+### Current portfolio
+
+`GET /portfolio` returns 200 with the following shape for a cash-only game.
+
+```json
+{
+  "simulationId": "11111111-1111-4111-8111-111111111111",
+  "currentDay": 1,
+  "initialCashUsd": "10000.00",
+  "cashBalanceUsd": "10000.00",
+  "holdingsValueUsd": "0.00",
+  "costBasisUsd": "0.00",
+  "unrealizedPnlUsd": "0.00",
+  "realizedPnlUsd": "0.00",
+  "lockedCapitalUsd": "0.00",
+  "equityUsd": "10000.00",
+  "totalPnlUsd": "0.00",
+  "totalPnlPct": "0.00",
+  "holdings": []
+}
+```
+
+Holdings are sorted by ticker. Each has `assetId`, `ticker`, `name`, `status`
+(ACTIVE or BANKRUPT), `quantity` (6 decimals), `averageCostUsd` (8 decimals),
+`costBasisUsd`, `currentPriceUsd`, `marketValueUsd`, `unrealizedPnlUsd` and
+`unrealizedPnlPct` (null for zero basis). Other monetary amounts and
+percentages are decimal strings with two places. Bankrupt positions keep
+their quantity and cost with a zero price. Realized P&L includes all sales
+in the selected game, including closed positions. Equity sums cash,
+holdings value and active startup principal. Total P&L and percentage
+return use initial cash as the baseline.
+
+### Portfolio history
+
+`GET /portfolio/history?simulationId=11111111-1111-4111-8111-111111111111`
+returns 200 with `simulationId` and a `points` array in ascending `gameDay`
+order. Each point has integer `gameDay` and two-place USD strings
+`cashBalanceUsd`, `holdingsValueUsd`, `lockedCapitalUsd` and `equityUsd`.
+Day 0 records opening cash. Later points represent completed days only.
+Trades never rewrite a point. Missing days in upgraded games remain gaps.
 
 ## 15. Profile and Progression
 

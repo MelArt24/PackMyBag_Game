@@ -5,7 +5,6 @@ import java.math.BigDecimal
 import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.ResultSet
-import java.time.OffsetDateTime
 import java.util.UUID
 import javax.sql.DataSource
 import kotlin.test.Test
@@ -18,37 +17,38 @@ class PortfolioRepositoryTest {
     private val simulationId = UUID.randomUUID()
     private val assetId = UUID.randomUUID()
     private val cashRow = mapOf(
-        "simulation_id" to simulationId,
+        "id" to simulationId,
         "initial_cash_usd" to BigDecimal("500.00"),
         "cash_balance_usd" to BigDecimal("470.00"),
-        "started_at" to OffsetDateTime.parse("2026-12-01T09:00:00Z"),
+        "current_day" to 1, "locked" to BigDecimal.ZERO, "realized" to BigDecimal.TEN,
     )
 
     @Test
     fun `binds owner and reads cash and all holdings through one statement`() {
         val holdingRow = mapOf(
             "asset_id" to assetId, "ticker" to "TEST", "name" to "Test Asset",
+            "price_usd" to BigDecimal.TEN, "status" to "ACTIVE",
             "quantity" to BigDecimal("0.250000000000"), "average_cost_usd" to BigDecimal("120.0000000000"),
         )
         val secondId = UUID.randomUUID()
         val repository = repositoryFor(owner, listOf(cashRow + holdingRow, cashRow + holdingRow + ("asset_id" to secondId)))
 
-        val result = requireNotNull(repository.findActive(owner))
+        val result = requireNotNull(repository.find(owner, null))
 
         assertEquals(simulationId, result.simulationId)
         assertEquals(BigDecimal("500.00"), result.initialCashUsd)
         assertEquals(BigDecimal("470.00"), result.cashBalanceUsd)
         assertEquals(listOf(assetId, secondId), result.positions.map { it.assetId })
         assertEquals(PortfolioPosition(assetId, "TEST", "Test Asset",
-            BigDecimal("0.250000000000"), BigDecimal("120.0000000000")), result.positions.first())
+            BigDecimal("0.250000000000"), BigDecimal("120.0000000000"), BigDecimal.TEN, "ACTIVE"), result.positions.first())
     }
 
     @Test
     fun `distinguishes an empty owned simulation from no owned active simulation`() {
         val other = UUID.randomUUID()
         val empty = repositoryFor(owner, listOf(cashRow + ("asset_id" to null)))
-        assertTrue(requireNotNull(empty.findActive(owner)).positions.isEmpty())
-        assertNull(repositoryFor(other, emptyList()).findActive(other))
+        assertTrue(requireNotNull(empty.find(owner, null)).positions.isEmpty())
+        assertNull(repositoryFor(other, emptyList()).find(other, null))
     }
 
     private fun repositoryFor(expectedUser: UUID, response: List<Map<String, Any?>>): PortfolioRepository {
@@ -61,8 +61,8 @@ class PortfolioRepositoryTest {
                         check(!prepared)
                         prepared = true
                         val sql = args[0] as String
-                        assertTrue(sql.contains("WHERE s.user_id = ? AND s.ended_at IS NULL"))
-                        assertTrue(sql.contains("LEFT JOIN holdings h ON h.simulation_id = s.id"))
+                        assertTrue(sql.contains("WHERE r.user_id = ? AND r.ended_at IS NULL"))
+                        assertTrue(sql.contains("LEFT JOIN holdings h ON h.simulation_id = r.id"))
                         assertTrue(sql.contains("LEFT JOIN assets a ON a.id = h.asset_id"))
                         assertTrue("is_active" !in sql && "FOR UPDATE" !in sql)
                         statement(expectedUser, response)
@@ -89,7 +89,7 @@ class PortfolioRepositoryTest {
                     stub<ResultSet> { read, keys ->
                         when (read) {
                             "next" -> ++index < response.size
-                            "getObject", "getBigDecimal", "getString" -> response[index].getValue(keys[0] as String)
+                            "getInt", "getObject", "getBigDecimal", "getString" -> response[index].getValue(keys[0] as String)
                             "close" -> null
                             else -> error("Unexpected result set call: $read")
                         }

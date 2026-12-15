@@ -23,7 +23,7 @@ internal class AchievementEngine(
     }
 
     suspend fun snapshotCaptured(userId: UUID, startedAt: Instant, portfolio: Portfolio) {
-        award(userId, AchievementRules.duration(startedAt, portfolio.valuedAt) +
+        award(userId, AchievementRules.duration(startedAt, clock.instant()) +
             AchievementRules.performance(portfolio))
     }
 

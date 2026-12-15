@@ -1,42 +1,32 @@
 package com.am24.portfolio
 
-import com.am24.simulation.lockSimulation
-import java.time.LocalDate
-import javax.sql.DataSource
+import java.math.BigDecimal
+import java.sql.Connection
+import java.util.UUID
 
-internal class PortfolioSnapshotRepository(private val dataSource: DataSource) {
-    fun insertIfActive(date: LocalDate, portfolio: Portfolio): Boolean =
-        dataSource.connection.use { connection ->
-            connection.autoCommit = false
-            try {
-                val inserted = connection.lockSimulation(portfolio.simulationId)?.active == true &&
-                    connection.prepareStatement(
-                        """
-                        INSERT INTO portfolio_snapshots (
-                            simulation_id, snapshot_date, cash_balance_usd, holdings_value_usd,
-                            total_value_usd, valuation_status, recorded_at
-                        )
-                        VALUES (?, ?, ?, ?, ?, ?, clock_timestamp())
-                        ON CONFLICT (simulation_id, snapshot_date) DO NOTHING
-                        """.trimIndent(),
-                    ).use { statement ->
-                        statement.setObject(1, portfolio.simulationId)
-                        statement.setObject(2, date)
-                        statement.setBigDecimal(3, portfolio.cashBalanceUsd)
-                        statement.setBigDecimal(4, portfolio.holdingsValueUsd)
-                        statement.setBigDecimal(5, portfolio.totalValueUsd)
-                        statement.setString(6, portfolio.valuationStatus.name)
-                        statement.executeUpdate() == 1
-                    }
-                connection.commit()
-                inserted
-            } catch (failure: Exception) {
-                try {
-                    connection.rollback()
-                } catch (rollbackFailure: Exception) {
-                    failure.addSuppressed(rollbackFailure)
-                }
-                throw failure
-            }
-        }
+internal data class ClosingEquity(val value: BigDecimal, val change: BigDecimal?)
+
+internal fun Connection.capturePortfolio(owner: UUID, game: UUID, day: Int): ClosingEquity {
+    val portfolio = calculatePortfolio(checkNotNull(readPortfolio(owner, game)))
+    val previous = prepareStatement(
+        "SELECT total_value_usd FROM portfolio_snapshots WHERE simulation_id = ? AND game_day = ?"
+    ).use { sql ->
+        sql.setObject(1, game)
+        sql.setInt(2, day - 1)
+        sql.executeQuery().use { rows -> if (rows.next()) rows.getBigDecimal(1) else null }
+    }
+    prepareStatement("""
+        INSERT INTO portfolio_snapshots (simulation_id, game_day, cash_balance_usd, holdings_value_usd,
+                                         locked_capital_usd, total_value_usd)
+        VALUES (?, ?, ?, ?, ?, ?)
+    """.trimIndent()).use { sql ->
+        sql.setObject(1, game)
+        sql.setInt(2, day)
+        sql.setBigDecimal(3, portfolio.state.cashBalanceUsd)
+        sql.setBigDecimal(4, portfolio.holdingsValueUsd)
+        sql.setBigDecimal(5, portfolio.state.lockedCapitalUsd)
+        sql.setBigDecimal(6, portfolio.equityUsd)
+        check(sql.executeUpdate() == 1)
+    }
+    return ClosingEquity(portfolio.equityUsd, previous?.let { portfolio.equityUsd - it })
 }

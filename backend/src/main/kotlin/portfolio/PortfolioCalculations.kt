@@ -3,40 +3,19 @@ package com.am24.portfolio
 import com.am24.trading.MONEY_SCALE
 import java.math.BigDecimal
 import java.math.RoundingMode.HALF_UP
-import java.time.Instant
-import java.util.UUID
 
-internal fun calculatePortfolio(
-    state: PortfolioState,
-    prices: Map<UUID, BigDecimal>,
-    valuedAt: Instant,
-): Portfolio {
-    val holdings = state.positions.map { position -> valueHolding(position, prices[position.assetId]) }
-    val status = if (holdings.any { it.currentPriceUsd == null }) ValuationStatus.UNAVAILABLE else ValuationStatus.COMPLETE
-    val holdingsValue = if (status == ValuationStatus.UNAVAILABLE) null else {
-        holdings.fold(BigDecimal.ZERO.setScale(MONEY_SCALE)) { sum, holding ->
-            sum.add(requireNotNull(holding.marketValueUsd))
-        }
+internal fun calculatePortfolio(state: PortfolioState): Portfolio {
+    val holdings = state.positions.map { position ->
+        val cost = (position.quantity * position.averageCostUsd).setScale(MONEY_SCALE, HALF_UP)
+        val value = (position.quantity * position.currentPriceUsd).setScale(MONEY_SCALE, HALF_UP)
+        val pnl = value - cost
+        PortfolioHolding(position, cost, value, pnl, if (cost.signum() == 0) null else percentage(pnl, cost))
     }
-    val totalValue = holdingsValue?.add(state.cashBalanceUsd)
-    val totalPnl = totalValue?.subtract(state.initialCashUsd)
-    return Portfolio(
-        state.simulationId, state.initialCashUsd, state.cashBalanceUsd, holdingsValue, totalValue, totalPnl,
-        totalPnl?.let { percentage(it, state.initialCashUsd) }, status, valuedAt, holdings,
-    )
+    val value = holdings.sumOf { it.marketValueUsd }.setScale(MONEY_SCALE)
+    val cost = holdings.sumOf { it.costBasisUsd }.setScale(MONEY_SCALE)
+    val equity = state.cashBalanceUsd + value + state.lockedCapitalUsd
+    val pnl = equity - state.initialCashUsd
+    return Portfolio(state, value, cost, value - cost, equity, pnl, percentage(pnl, state.initialCashUsd), holdings)
 }
 
-private fun valueHolding(position: PortfolioPosition, currentPrice: BigDecimal?): PortfolioHolding {
-    val price = currentPrice?.setScale(LEGACY_PRICE_SCALE, HALF_UP)?.takeIf { it.signum() > 0 }
-    val costBasis = position.quantity.multiply(position.averageCostUsd).setScale(MONEY_SCALE, HALF_UP)
-    val marketValue = price?.let { position.quantity.multiply(it).setScale(MONEY_SCALE, HALF_UP) }
-    val pnl = marketValue?.subtract(costBasis)
-    return PortfolioHolding(
-        position, price, costBasis, marketValue, pnl, pnl?.let { percentage(it, costBasis) },
-        null,
-        if (price == null) QuoteStatus.UNAVAILABLE else QuoteStatus.FRESH,
-    )
-}
-
-private fun percentage(pnl: BigDecimal, basis: BigDecimal): BigDecimal? =
-    if (basis.signum() == 0) null else pnl.movePointRight(2).divide(basis, 2, HALF_UP)
+private fun percentage(pnl: BigDecimal, basis: BigDecimal) = pnl.movePointRight(2).divide(basis, 2, HALF_UP)

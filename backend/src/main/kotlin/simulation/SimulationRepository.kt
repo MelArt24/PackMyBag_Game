@@ -1,5 +1,6 @@
 package com.am24.simulation
 
+import com.am24.portfolio.capturePortfolio
 import java.math.BigDecimal
 import java.sql.Connection
 import java.sql.ResultSet
@@ -38,7 +39,10 @@ internal class SimulationRepository(private val dataSource: DataSource) {
                 val seed = nextSeed()
                 val market = MarketInitializer(seed)
                 val run = connection.insertRun(userId, seed, market.global(day = 1))
-                if (run != null) connection.initializeAssets(run.id, market)
+                if (run != null) {
+                    connection.initializeAssets(run.id, market)
+                    connection.capturePortfolio(userId, run.id, 0)
+                }
                 connection.commit()
                 run
             } catch (failure: Throwable) {

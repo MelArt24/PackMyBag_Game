@@ -89,7 +89,7 @@ alone cannot authorize a trade or a reference to another run's market.
 
 | Table | Purpose and guarantees |
 | --- | --- |
-| portfolio_snapshots | One closing valuation per run and game_day. Total equity equals cash plus holdings value plus locked startup principal. All components are required. |
+| portfolio_snapshots | Opening valuation at Day 0 and one closing valuation per completed game_day. Total equity equals cash plus holdings value plus locked startup principal. All components are required. |
 | game_daily_reports | Saved Next Day response as a JSONB object, with creation time and request key. One row per run and completed day (1–60), unique request ID per run. References simulation_runs directly. |
 | game_events | At most one realized event per run and day. Global effects have no target, sector effects require a sector and company effects require a market entry. Unexpected expenses store only actual cash lost, possibly zero. |
 | startup_offers | A template code, category (ESTABLISHED, GROWTH or MOONSHOT) and inclusive availability window per offer. Start days are unique within a run. |
@@ -102,7 +102,7 @@ ensure completeness, authorize actions and serialize state changes.
 
 1. **Start game.** In one transaction create an ACTIVE Day 1 run with
    $10,000 cash, fresh seed and initialized trends. Populate every market
-   entry and Day 0 price from the catalog. Achievement evaluation is deferred.
+   entry and Day 0 price from the catalog. Insert the Day 0 cash snapshot. Achievement evaluation is deferred.
    Handle competing starts using the active-run unique index.
 2. **Lock and replay.** Begin a transaction and select the requested
    simulation_runs row by ID and authenticated owner FOR UPDATE. Use this
@@ -151,15 +151,16 @@ ensure completeness, authorize actions and serialize state changes.
 
 Game creation requires the seeded catalog of 20 assets.
 Trading writes game_day and realized_pnl_usd. History orders by day, timestamp
-and transaction ID. Portfolio history still uses calendar dates and valuation status. The backend
+and transaction ID. Portfolio history orders stored snapshots by game day. The backend
 implements Basic Next Day and report replay. Existing game databases
 using the snapshot foreign key need [migration 003](../database/migrations/003_basic_next_day.sql)
-once before deployment. Fresh schemas already include it. Basic reports
-require no portfolio snapshot. Full resolution must write real valuations
-atomically with reports. Events, startups, progression and Day 60 resolution
+once before deployment. Then apply [migration 004](../database/migrations/004_portfolio_day_zero.sql)
+to allow Day 0 and populate opening balances from initial cash. Fresh schemas
+include both changes. Prior reports and missing closing valuations are left
+untouched. New closing snapshots and reports commit atomically. Events, startups, progression and Day 60 resolution
 remain pending.
 
-Trading uses HALF_UP to match PostgreSQL numeric rounding. Rounding for
-startup payouts and portfolio valuations remains open. Event weights, startup template reuse and the
+Trading and portfolio valuations use HALF_UP. Rounding for
+startup payouts remains open. Event weights, startup template reuse and the
 extended report JSON contract remain open. Balance values are provisional.
 Revisit SQL amount checks if the configured limits change.

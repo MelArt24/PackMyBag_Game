@@ -1,5 +1,7 @@
 package com.am24.simulation
 
+import com.am24.portfolio.ClosingEquity
+import com.am24.portfolio.capturePortfolio
 import com.am24.game.config.GameConfig
 import com.am24.game.config.RiskLevel
 import com.am24.game.market.*
@@ -133,7 +135,7 @@ private class JdbcDay(private val db: Connection, private val game: UUID) : DayT
         return MarketState(run.global, assets)
     }
 
-    override fun save(state: MarketState, report: DailyReport) {
+    override fun closeMarket(state: MarketState, owner: UUID, day: Int): ClosingEquity {
         db.prepareStatement("""
             UPDATE game_asset_states SET price_usd = ?, trend_rate = ?, trend_days_left = ?
             WHERE simulation_id = ? AND asset_id = ?
@@ -152,7 +154,7 @@ private class JdbcDay(private val db: Connection, private val game: UUID) : DayT
             INSERT INTO game_price_history (simulation_id, asset_id, game_day, price_usd)
             SELECT simulation_id, asset_id, ?, price_usd FROM game_asset_states WHERE simulation_id = ?
         """.trimIndent()).use { sql ->
-            sql.setInt(1, report.completedDay)
+            sql.setInt(1, day)
             sql.setObject(2, game)
             check(sql.executeUpdate() == ids.size)
         }
@@ -160,14 +162,18 @@ private class JdbcDay(private val db: Connection, private val game: UUID) : DayT
             UPDATE simulation_runs SET current_day = ?, market_trend = ?, market_trend_rate = ?,
                 market_trend_days_left = ? WHERE id = ? AND current_day = ?
         """.trimIndent()).use { sql ->
-            sql.setInt(1, report.currentDay)
+            sql.setInt(1, day + 1)
             sql.setString(2, state.global.direction.name)
             sql.setBigDecimal(3, state.global.trend.rate)
             sql.setInt(4, state.global.trend.days)
             sql.setObject(5, game)
-            sql.setInt(6, report.completedDay)
+            sql.setInt(6, day)
             check(sql.executeUpdate() == 1)
         }
+        return db.capturePortfolio(owner, game, day)
+    }
+
+    override fun save(report: DailyReport) {
         db.prepareStatement("""
             INSERT INTO game_daily_reports (simulation_id, completed_day, client_request_id, report_data)
             VALUES (?, ?, ?, ?::jsonb)

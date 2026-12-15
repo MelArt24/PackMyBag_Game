@@ -1,6 +1,7 @@
 package com.am24
 
 import com.am24.auth.TokenResponse
+import com.am24.portfolio.*
 import com.am24.trading.TradingRepository
 import com.am24.trading.TradingService
 import com.am24.trading.tradingRoutes
@@ -55,7 +56,10 @@ fun Application.configureRouting() {
         simulationRoutes(simulationService::findActive, simulationService::create)
         marketRoutes(MarketRepository(pool))
         tradingRoutes(TradingService(TradingRepository(pool))::execute)
-        transactionHistoryRoutes(transactionHistory::findActivePage)
+        val portfolio = PortfolioService(PortfolioRepository(pool))
+        portfolioRoutes(portfolio::find)
+        portfolioHistoryRoutes(portfolio::history)
+        transactionHistoryRoutes(transactionHistory::findPage)
         progressionRoutes(achievements::refresh)
     }
 }

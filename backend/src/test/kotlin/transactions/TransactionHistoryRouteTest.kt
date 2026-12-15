@@ -37,14 +37,15 @@ class TransactionHistoryRouteTest {
 
     @Test
     fun `returns exact execution strings for BUY and SELL in repository order with default pagination`() = testApplication {
-        setup { user, limit, offset ->
+        setup { user, game, limit, offset ->
+            assertEquals(simulation, game)
             assertEquals(owner, user)
             assertEquals(20, limit)
             assertEquals(0, offset)
             TransactionHistoryPage(simulation, limit, offset, listOf(sell, buy))
         }
 
-        val response = history("?userId=${UUID.randomUUID()}&simulationId=${UUID.randomUUID()}")
+        val response = history("?userId=${UUID.randomUUID()}&simulationId=$simulation")
         assertEquals(HttpStatusCode.OK, response.status)
         assertEquals("no-store", response.headers[HttpHeaders.CacheControl])
         assertEquals(Json.parseToJsonElement("""
@@ -57,7 +58,8 @@ class TransactionHistoryRouteTest {
     fun `passes the authenticated user and custom pagination to retrieval`() = testApplication {
         val otherUser = UUID.randomUUID()
         val otherSimulation = UUID.randomUUID()
-        setup { user, limit, offset ->
+        setup { user, game, limit, offset ->
+            assertEquals(null, game)
             assertEquals(100, limit)
             assertEquals(Int.MAX_VALUE, offset)
             val active = when (user) {
@@ -80,7 +82,7 @@ class TransactionHistoryRouteTest {
 
     @Test
     fun `returns an empty array when an active simulation has no trades`() = testApplication {
-        setup { _, limit, offset -> TransactionHistoryPage(simulation, limit, offset, emptyList()) }
+        setup { _, _, limit, offset -> TransactionHistoryPage(simulation, limit, offset, emptyList()) }
         val response = history("?limit=%30%31")
         assertEquals(HttpStatusCode.OK, response.status)
         assertEquals(
@@ -91,7 +93,7 @@ class TransactionHistoryRouteTest {
 
     @Test
     fun `rejects invalid pagination before retrieval`() = testApplication {
-        setup { _, _, _ -> error("Unexpected retrieval") }
+        setup { _, _, _, _ -> error("Unexpected retrieval") }
         for (query in listOf(
             "limit", "limit=", "limit=0", "limit=101", "limit=1&limit=1", "limit=1&%6cimit=2",
             "limit=1.0", "limit=%2B1", "limit=+1",
@@ -118,7 +120,7 @@ class TransactionHistoryRouteTest {
 
     @Test
     fun `returns a no-store 404 when no active simulation exists`() = testApplication {
-        setup { _, _, _ -> null }
+        setup { _, _, _, _ -> null }
         val response = history()
         assertEquals(HttpStatusCode.NotFound, response.status)
         assertEquals("no-store", response.headers[HttpHeaders.CacheControl])
@@ -130,7 +132,7 @@ class TransactionHistoryRouteTest {
 
     @Test
     fun `rejects missing invalid and expired tokens before retrieval`() = testApplication {
-        setup { _, _, _ -> error("Unexpected retrieval") }
+        setup { _, _, _, _ -> error("Unexpected retrieval") }
         val expired = token(owner, Instant.now().minusSeconds(901))
         for (credential in listOf(null, "invalid", expired)) {
             val response = history(credential = credential)
@@ -141,13 +143,13 @@ class TransactionHistoryRouteTest {
 
     @Test
     fun `returns the standard server error without database details`() = testApplication {
-        setup { _, _, _ -> throw SQLException("Private database details") }
+        setup { _, _, _, _ -> throw SQLException("Private database details") }
         val response = history()
         assertEquals(HttpStatusCode.InternalServerError, response.status)
         assertEquals("500: Internal server error", response.bodyAsText())
     }
 
-    private fun ApplicationTestBuilder.setup(findActivePage: suspend (UUID, Int, Int) -> TransactionHistoryPage?) {
+    private fun ApplicationTestBuilder.setup(findActivePage: suspend (UUID, UUID?, Int, Int) -> TransactionHistoryPage?) {
         environment { config = MapApplicationConfig() }
         application {
             configureSecurity(tokens)

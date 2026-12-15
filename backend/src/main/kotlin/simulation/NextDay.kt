@@ -1,5 +1,6 @@
 package com.am24.simulation
 
+import com.am24.portfolio.ClosingEquity
 import com.am24.game.config.DifficultyConfig
 import com.am24.game.config.GameConfig
 import com.am24.game.market.MarketSimulationEngine
@@ -15,6 +16,8 @@ internal data class DailyReport(
     val currentDay: Int,
     val completedDifficulty: String,
     val marketTrend: String,
+    val equityUsd: String? = null,
+    val equityChangeUsd: String? = null,
 )
 
 internal class GameError(val code: String) : RuntimeException(code)
@@ -23,7 +26,8 @@ internal interface DayTransaction {
     fun lock(): LockedSimulation?
     fun report(request: UUID): DailyReport?
     fun market(run: LockedSimulation): MarketState
-    fun save(state: MarketState, report: DailyReport)
+    fun closeMarket(state: MarketState, owner: UUID, day: Int): ClosingEquity
+    fun save(report: DailyReport)
 }
 
 internal fun DayTransaction.advance(owner: UUID, game: UUID, request: UUID, expectedDay: Int): DailyReport {
@@ -37,8 +41,10 @@ internal fun DayTransaction.advance(owner: UUID, game: UUID, request: UUID, expe
     if (run.day >= GameConfig.DURATION_DAYS) throw GameError("RESOLUTION_PENDING")
 
     val closing = MarketSimulationEngine.resolve(run.seed, run.day, market(run))
+    val equity = closeMarket(closing, owner, run.day)
     val result = DailyReport(game.toString(), request.toString(), run.day, run.day + 1,
-        DifficultyConfig.forDay(run.day).name, closing.global.direction.name)
-    save(closing, result)
+        DifficultyConfig.forDay(run.day).name, closing.global.direction.name,
+        equity.value.toPlainString(), equity.change?.toPlainString())
+    save(result)
     return result
 }

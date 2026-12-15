@@ -1,13 +1,10 @@
 package com.am24.transactions
 
 import com.am24.trading.toResponse
-import io.ktor.http.HttpHeaders
+import com.am24.portfolio.respondForSimulation
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.auth.authenticate
-import io.ktor.server.auth.jwt.JWTPrincipal
-import io.ktor.server.auth.principal
 import io.ktor.server.request.queryString
-import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
@@ -29,7 +26,7 @@ private data class TransactionHistoryResponse(
     val transactions: List<JsonObject>,
 )
 
-internal fun Route.transactionHistoryRoutes(findActivePage: suspend (UUID, Int, Int) -> TransactionHistoryPage?) {
+internal fun Route.transactionHistoryRoutes(findPage: suspend (UUID, UUID?, Int, Int) -> TransactionHistoryPage?) {
     authenticate {
         get("/transactions") {
             val pagination = parsePagination(call.request.queryString())
@@ -41,14 +38,8 @@ internal fun Route.transactionHistoryRoutes(findActivePage: suspend (UUID, Int, 
                 return@get
             }
 
-            val userId = UUID.fromString(requireNotNull(call.principal<JWTPrincipal>()).payload.subject)
-            val page = findActivePage(userId, pagination.limit, pagination.offset)
-            val response = page?.toResponse()
-            call.response.header(HttpHeaders.CacheControl, "no-store")
-            if (response == null) {
-                call.respond(HttpStatusCode.NotFound, mapOf("error" to "Active simulation not found"))
-            } else {
-                call.respond(HttpStatusCode.OK, response)
+            call.respondForSimulation { owner, game ->
+                findPage(owner, game, pagination.limit, pagination.offset)?.toResponse()
             }
         }
     }

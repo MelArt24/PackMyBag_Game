@@ -9,7 +9,7 @@ delegate work to services and repositories backed by PostgreSQL over JDBC.
 
 [Routing.kt](../backend/src/main/kotlin/Routing.kt) registers authentication,
 game creation and lookup, Basic Next Day, market reads, trading, transaction history, profile and achievements.
-Portfolio handlers remain unregistered.
+Portfolio and portfolio history are available for active and archived games.
 See the [API reference](api.md) for availability and adaptation notes.
 
 ### Authentication
@@ -42,7 +42,8 @@ stream and the new generator can produce different starts for a seed.
 
 The run insert targets the unique ACTIVE index. A conflict returns no row
 and skips asset initialization. The winning transaction batches states at
-base prices and copies them to Day 0 history. An unexpected asset count
+base prices and copies them to Day 0 history. The same transaction records
+the opening portfolio snapshot. An unexpected asset count
 or write failure rolls back the entire game. The public DTO derives
 difficulty from the stored day and uses configured duration and target.
 Neither route writes account progress or changes archived games.
@@ -59,8 +60,8 @@ bankruptcy triggers remain future work.
 MarketRepository runs JDBC on the IO dispatcher. Under READ COMMITTED,
 the shared simulation row lock serializes writers. After checking ownership,
 advance replays a matching report or rejects a reused key before checking
-status and day. It saves closing trends, prices, history, the next day and
-the complete basic report atomically. Day 60 stays active until Game
+status and day. It saves closing trends, prices, history, the next day,
+the closing portfolio snapshot and the complete basic report atomically. Day 60 stays active until Game
 Resolution is available. Each market read uses one owner-filtered query
 and exposes only public fields. See [API contracts](api.md#6-basic-next-day-and-market).
 
@@ -95,6 +96,25 @@ places. SELL preserves WAC on partial sales and rounds net proceeds minus
 the unrounded sold basis to cents. TradingRepository writes cash, upserts
 or deletes the holding and inserts the execution in one transaction.
 A failure rolls back all three writes. Trading does not advance time.
+
+### Portfolio valuation
+
+The portfolio repository reads one consistent SQL statement per request.
+The authenticated owner and optional run ID scope all reads. Each position
+joins its asset state by both run and asset ID. Separate aggregates sum
+active startup principal and realized sales without multiplying holdings.
+The live valuation and closing snapshots share the same BigDecimal calculation.
+Each position rounds quantity times price and quantity times WAC separately
+to cents with HALF_UP before aggregation. Unrealized P&L subtracts those
+amounts without a hypothetical sale fee. Percentage returns round to two
+places after multiplication by 100.
+
+Game creation and Next Day pass their existing JDBC connection to the
+snapshot writer. Next Day reads the newly written prices before committing,
+compares equity with the prior game day and saves the result in the report.
+Replay returns that report before any market or snapshot writes. A duplicate
+snapshot insert fails the transaction. Trades affect only live valuations.
+History reads stored points without generating a live point.
 
 ## Planned game architecture
 

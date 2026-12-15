@@ -199,7 +199,7 @@ CREATE INDEX ix_trades_position ON transactions (simulation_id, asset_id);
 -- E. Completed days
 CREATE TABLE portfolio_snapshots (
     simulation_id UUID NOT NULL REFERENCES simulation_runs(id) ON DELETE CASCADE,
-    game_day SMALLINT NOT NULL CHECK (game_day BETWEEN 1 AND 60),
+    game_day SMALLINT NOT NULL CHECK (game_day BETWEEN 0 AND 60),
     cash_balance_usd NUMERIC(20,2) NOT NULL CHECK (cash_balance_usd >= 0 AND cash_balance_usd <> 'NaN'),
     holdings_value_usd NUMERIC(20,2) NOT NULL CHECK (holdings_value_usd >= 0 AND holdings_value_usd <> 'NaN'),
     locked_capital_usd NUMERIC(20,2) NOT NULL CHECK (locked_capital_usd >= 0 AND locked_capital_usd <> 'NaN'),

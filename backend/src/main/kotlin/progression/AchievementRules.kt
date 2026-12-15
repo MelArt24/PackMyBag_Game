@@ -1,7 +1,6 @@
 package com.am24.progression
 
 import com.am24.portfolio.Portfolio
-import com.am24.portfolio.ValuationStatus
 import java.time.Duration
 import java.time.Instant
 
@@ -31,9 +30,8 @@ internal object AchievementRules {
     }
 
     fun performance(portfolio: Portfolio): Set<AchievementCode> = buildSet {
-        if (portfolio.valuationStatus != ValuationStatus.COMPLETE) return@buildSet
-        val total = requireNotNull(portfolio.totalValueUsd)
-        val initial = portfolio.initialCashUsd
+        val total = portfolio.equityUsd
+        val initial = portfolio.state.initialCashUsd
         if (total >= initial * "1.05".toBigDecimal()) add(AchievementCode.INTO_THE_GREEN)
         if (total >= initial * "1.10".toBigDecimal()) add(AchievementCode.BULL_RIDER)
         if (total >= initial * "1.25".toBigDecimal()) add(AchievementCode.MARKET_MASTER)
