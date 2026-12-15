@@ -10,15 +10,20 @@ internal object MarketSimulationEngine {
         completedDay: Int,
         current: MarketState,
         eventModifiers: Map<String, BigDecimal> = emptyMap(),
+        bankruptcy: String? = null,
     ): MarketState {
         val difficulty = DifficultyConfig.forDay(completedDay)
         require(current.assets.keys.containsAll(eventModifiers.keys)) { "Unknown event ticker" }
+        require(bankruptcy == null || current.assets[bankruptcy]?.status == AssetStatus.ACTIVE)
         val global = if (current.global.trend.days == 0) {
             MarketTrendGenerator.generate(seed, completedDay)
         } else current.global
 
         val assets = current.assets.mapValues { (ticker, asset) ->
             if (asset.status == AssetStatus.BANKRUPT) return@mapValues asset
+            if (ticker == bankruptcy) return@mapValues asset.copy(
+                price = MarketConfig.bankruptPriceUsd, status = AssetStatus.BANKRUPT,
+            )
             val company = if (asset.trend.days == 0) {
                 CompanyTrendGenerator.generate(seed, completedDay, ticker)
             } else asset.trend

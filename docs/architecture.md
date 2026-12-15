@@ -54,13 +54,14 @@ The internal game/market package has no JDBC or HTTP dependencies.
 MarketSimulationEngine.resolve takes a seed, the day being completed,
 a market state keyed by ticker and optional fractional event modifiers.
 It returns closing prices and remaining trends without advancing the
-game clock. Basic Next Day passes no event modifiers. Event selection and
-bankruptcy triggers remain future work.
+game clock. Next Day generates the completed day's event first. Ordinary
+events supply signed modifiers for matching active tickers. Bankruptcy
+passes a separate ticker and bypasses price calculation for that asset.
 
 MarketRepository runs JDBC on the IO dispatcher. Under READ COMMITTED,
 the shared simulation row lock serializes writers. After checking ownership,
 advance replays a matching report or rejects a reused key before checking
-status and day. It saves closing trends, prices, history, the next day,
+status and day. It saves the event, cash, closing trends, prices, history, the next day,
 the closing portfolio snapshot and the complete basic report atomically. Day 60 stays active until Game
 Resolution is available. Each market read uses one owner-filtered query
 and exposes only public fields. See [API contracts](api.md#6-basic-next-day-and-market).
@@ -78,6 +79,37 @@ the engine adds both trend rates, volatility and the supplied effect
 (default zero), caps the sum at +/-60%, applies it to the current price,
 floors at $0.01 and rounds once to cents with HALF_UP. Bankrupt assets
 stay at zero regardless of modifiers.
+
+### Difficulty and random events
+
+The completed day selects one DifficultyStage. The report compares that
+stage with the next day's stage without resetting the market or portfolio.
+RandomEventEngine uses a dedicated EVENT stream keyed by seed and completed
+day. Its draws cannot advance global, company or volatility streams.
+The engine checks event probability, then negative probability. It filters
+templates by polarity, first day, remaining active targets and bankruptcy
+count. Each eligible scope receives its configured weight once, normalized
+over the remaining scopes. An empty pool yields no event. This keeps the
+polarity probabilities intact when Market Crash is locked or a positive
+personal event is unavailable.
+
+Sector selection is uniform over represented active sectors. Company
+selection is uniform over active tickers except for bankruptcy. Both lists
+are sorted independently of SQL row order. Holdings are never inputs.
+From Day 25, with fewer than three bankrupt assets, a negative company
+event has a configurable 10% bankruptcy chance. Otherwise it produces
+Corporate Scandal. Bankruptcy weights are 1, 3 and 6 for low, medium and
+high risk. Permanent BANKRUPT states count toward the cap. Holdings stay
+in place and closing history records zero on every subsequent day.
+
+The engine samples inclusive rate ranges in eight-place increments.
+Ordinary negative rates receive the stage multiplier and round HALF_UP
+to eight places before pricing. Bankruptcy always sets price to zero.
+Unexpected Expenses samples cents and deducts at most the locked run's
+cash balance. Both special events ignore the negative effect multiplier.
+The same JDBC transaction records the realized event, updates balances
+and asset status, and captures closing equity before saving the report.
+Matching requests return the stored report before generating any event.
 
 ### Trading
 

@@ -1,5 +1,7 @@
 package com.am24.simulation
 
+import com.am24.game.events.GameEvent
+import com.am24.game.config.Sector
 import com.am24.portfolio.ClosingEquity
 import com.am24.portfolio.capturePortfolio
 import com.am24.game.config.GameConfig
@@ -116,7 +118,7 @@ private class JdbcDay(private val db: Connection, private val game: UUID) : DayT
     override fun market(run: LockedSimulation): MarketState {
         val assets = mutableMapOf<String, AssetState>()
         db.prepareStatement("""
-            SELECT s.*, a.ticker, a.risk_level FROM game_asset_states s
+            SELECT s.*, a.ticker, a.risk_level, a.sector FROM game_asset_states s
             JOIN assets a ON a.id = s.asset_id WHERE s.simulation_id = ?
         """.trimIndent()).use { sql ->
             sql.setObject(1, game)
@@ -127,6 +129,7 @@ private class JdbcDay(private val db: Connection, private val game: UUID) : DayT
                     assets[ticker] = AssetState(rows.getBigDecimal("price_usd"),
                         RiskLevel.valueOf(rows.getString("risk_level")),
                         Trend(rows.getBigDecimal("trend_rate"), rows.getInt("trend_days_left")),
+                        Sector.valueOf(rows.getString("sector")),
                         AssetStatus.valueOf(rows.getString("status")))
                 }
             }
@@ -135,17 +138,38 @@ private class JdbcDay(private val db: Connection, private val game: UUID) : DayT
         return MarketState(run.global, assets)
     }
 
-    override fun closeMarket(state: MarketState, owner: UUID, day: Int): ClosingEquity {
+    private fun insertEvent(day: Int, event: GameEvent) {
         db.prepareStatement("""
-            UPDATE game_asset_states SET price_usd = ?, trend_rate = ?, trend_days_left = ?
+            INSERT INTO game_events (simulation_id, game_day, event_type, target_asset_id,
+                                     target_sector, effect_pct, cash_loss_usd)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+        """.trimIndent()).use { sql ->
+            sql.setObject(1, game)
+            sql.setInt(2, day)
+            sql.setString(3, event.type.name)
+            sql.setObject(4, event.ticker?.let(ids::getValue))
+            sql.setString(5, event.sector?.name)
+            sql.setBigDecimal(6, event.effectRate)
+            sql.setBigDecimal(7, event.cashLossUsd)
+            check(sql.executeUpdate() == 1)
+        }
+    }
+
+    override fun closeMarket(close: DayClose, run: LockedSimulation): ClosingEquity {
+        val (state, cash, event) = close
+        val day = run.day
+        if (event != null) insertEvent(day, event)
+        db.prepareStatement("""
+            UPDATE game_asset_states SET price_usd = ?, trend_rate = ?, trend_days_left = ?, status = ?
             WHERE simulation_id = ? AND asset_id = ?
         """.trimIndent()).use { sql ->
             for ((ticker, asset) in state.assets) {
                 sql.setBigDecimal(1, asset.price)
                 sql.setBigDecimal(2, asset.trend.rate)
                 sql.setInt(3, asset.trend.days)
-                sql.setObject(4, game)
-                sql.setObject(5, ids.getValue(ticker))
+                sql.setString(4, asset.status.name)
+                sql.setObject(5, game)
+                sql.setObject(6, ids.getValue(ticker))
                 sql.addBatch()
             }
             check(sql.executeBatch().all { it == 1 })
@@ -160,17 +184,18 @@ private class JdbcDay(private val db: Connection, private val game: UUID) : DayT
         }
         db.prepareStatement("""
             UPDATE simulation_runs SET current_day = ?, market_trend = ?, market_trend_rate = ?,
-                market_trend_days_left = ? WHERE id = ? AND current_day = ?
+                market_trend_days_left = ?, cash_balance_usd = ? WHERE id = ? AND current_day = ?
         """.trimIndent()).use { sql ->
             sql.setInt(1, day + 1)
             sql.setString(2, state.global.direction.name)
             sql.setBigDecimal(3, state.global.trend.rate)
             sql.setInt(4, state.global.trend.days)
-            sql.setObject(5, game)
-            sql.setInt(6, day)
+            sql.setBigDecimal(5, cash)
+            sql.setObject(6, game)
+            sql.setInt(7, day)
             check(sql.executeUpdate() == 1)
         }
-        return db.capturePortfolio(owner, game, day)
+        return db.capturePortfolio(run.userId, game, day)
     }
 
     override fun save(report: DailyReport) {

@@ -4,6 +4,7 @@ import com.am24.game.config.DifficultyConfig
 import com.am24.game.config.MarketConfig
 import com.am24.game.config.MarketTrend
 import com.am24.game.config.RiskLevel
+import com.am24.game.config.Sector
 import java.math.BigDecimal
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -14,7 +15,7 @@ class MarketSimulationEngineTest {
     private val zero = BigDecimal.ZERO
     private val trend = Trend(zero, 1)
     private val global = GlobalTrend(MarketTrend.SIDEWAYS, trend)
-    private val asset = AssetState(BigDecimal("100.00"), RiskLevel.HIGH, trend)
+    private val asset = AssetState(BigDecimal("100.00"), RiskLevel.HIGH, trend, Sector.TECHNOLOGY)
     private val state = MarketState(global, mapOf("AAA" to asset, "BBB" to asset))
     private val engine = MarketSimulationEngine
 

@@ -27,6 +27,7 @@ enum class EventTemplate(
 object EventConfig {
     const val MAX_EVENTS_PER_DAY = 1
     const val MAX_BANKRUPTCIES_PER_RUN = 3
+    val bankruptcyProbability = BigDecimal("0.10")
     val templates = EventTemplate.entries
     val targetWeights = mapOf(
         EventTarget.GLOBAL to BigDecimal("0.15"),
@@ -41,7 +42,4 @@ object EventConfig {
     fun isEligible(template: EventTemplate, day: Int, priorBankruptcies: Int): Boolean =
         day in template.firstDay..GameConfig.DURATION_DAYS &&
             (template != EventTemplate.BANKRUPTCY || priorBankruptcies < MAX_BANKRUPTCIES_PER_RUN)
-
-    // Open: template weights (including bankruptcy), combining polarity with
-    // target weights, and whether to reselect or skip an unavailable event.
 }

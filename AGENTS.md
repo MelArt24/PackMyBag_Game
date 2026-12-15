@@ -23,7 +23,7 @@ PackMyBag Game is a turn-based Android investment strategy game with virtual USD
 
 ## Workflow and verification
 
-- For a non-trivial change, inspect code and docs, explain current behavior and the problem, propose a concise plan with affected files and trade-offs, and wait for approval. Make small, explicitly requested edits directly unless they affect game rules, database structure, security, or public APIs.
+- Inspect the relevant code and documentation, explain significant decisions and trade-offs, and proceed autonomously within the requested scope, including changes to game rules, schema scripts and public APIs.
 - Keep changes focused. Temporary build failures are acceptable during structural changes. Verify compilation and affected functionality after each major stage.
 - Add or update relevant tests when practical. Prioritize GDD critical checks, including Next Day retries and concurrency, trade validation, and one-time payouts and XP. Run applicable checks when the environment allows and report actual results and limitations. Never modify or delete tests merely to hide a failing build.
 - Update `docs/api.md` whenever an endpoint is added, changed, or removed. Keep contracts aligned with handlers, DTOs, validation, and tests. Distinguish implemented endpoints from planned ones and keep detailed contracts in one place.
@@ -36,13 +36,13 @@ PackMyBag Game is a turn-based Android investment strategy game with virtual USD
 - Communicate in Ukrainian. Keep code identifiers, technical documentation, and commit messages in English. Explain important decisions and trade-offs, offer hints when asked for guidance, and clarify significant ambiguities.
 - After implementation, summarize the changes, affected files, checks run, and any remaining limitations or next steps.
 
-### Autonomous Execution and Verification
+## Autonomous execution and verification
 
 - Execute assigned tasks autonomously without requesting intermediate user approval.
 - Make implementation decisions within the assigned scope and follow the GDD.
 - Run all necessary commands, builds, compilation checks and supported unit tests independently.
 - Do not run tests requiring a real PostgreSQL instance, Docker or Testcontainers.
-- Do not start Docker containers or modify external databases.
+- Do not start Docker or containers for verification. Never modify external databases. Prepare schema changes as repository scripts only.
 - Do not request user assistance for actions that can be completed independently.
 - Resolve implementation and compilation issues before reporting completion.
 - Report skipped tests, verification results and unresolved issues.

@@ -157,10 +157,14 @@ using the snapshot foreign key need [migration 003](../database/migrations/003_b
 once before deployment. Then apply [migration 004](../database/migrations/004_portfolio_day_zero.sql)
 to allow Day 0 and populate opening balances from initial cash. Fresh schemas
 include both changes. Prior reports and missing closing valuations are left
-untouched. New closing snapshots and reports commit atomically. Events, startups, progression and Day 60 resolution
-remain pending.
+untouched. Next Day writes at most one game_events row before closing
+valuation. The signed effect_pct is the applied event component after
+difficulty scaling and before the combined daily price cap. Bankruptcy
+stores -1 and marks the market entry BANKRUPT. Expenses store the actual
+cash debit. Events, closing snapshots, cash, prices and reports commit
+atomically. Startups, progression and Day 60 resolution remain pending.
 
 Trading and portfolio valuations use HALF_UP. Rounding for
-startup payouts remains open. Event weights, startup template reuse and the
+startup payouts remains open. Startup template reuse and the
 extended report JSON contract remain open. Balance values are provisional.
 Revisit SQL amount checks if the configured limits change.

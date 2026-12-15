@@ -2,6 +2,7 @@ package com.am24.game.market
 
 import com.am24.game.config.MarketTrend
 import com.am24.game.config.RiskLevel
+import com.am24.game.config.Sector
 import java.math.BigDecimal
 
 internal data class Trend(val rate: BigDecimal, val days: Int) {
@@ -18,6 +19,7 @@ internal data class AssetState(
     val price: BigDecimal,
     val risk: RiskLevel,
     val trend: Trend,
+    val sector: Sector,
     val status: AssetStatus = AssetStatus.ACTIVE,
 ) {
     init {

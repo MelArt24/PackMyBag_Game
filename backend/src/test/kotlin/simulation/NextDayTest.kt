@@ -1,9 +1,14 @@
 package com.am24.simulation
 
+import com.am24.game.events.RandomEventEngine
+import com.am24.game.config.EventTemplate
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.encodeToString
 import com.am24.portfolio.ClosingEquity
 import com.am24.game.config.MarketTrend
 import com.am24.game.config.RiskLevel
 import com.am24.game.market.*
+import com.am24.game.config.Sector
 import java.math.BigDecimal
 import java.util.UUID
 import kotlin.test.*
@@ -13,15 +18,17 @@ class NextDayTest {
     private val game = UUID.randomUUID()
     private val key = UUID.randomUUID()
     private val trend = Trend(BigDecimal("0.01"), 2)
-    private var run = LockedSimulation(owner, true, BigDecimal.TEN, 12, 23L, GlobalTrend(MarketTrend.BULL, trend))
-    private var state = MarketState(run.global, mapOf("ABC" to AssetState(BigDecimal.TEN, RiskLevel.LOW, trend)))
+    private var run = LockedSimulation(owner, true, BigDecimal("10.00"), 12, 23L, GlobalTrend(MarketTrend.BULL, trend))
+    private var state = MarketState(run.global, mapOf("ABC" to AssetState(BigDecimal.TEN, RiskLevel.LOW, trend, Sector.TECHNOLOGY)))
     private var saved: DailyReport? = null
+    private val closes = mutableListOf<DayClose>()
     private val tx = object : DayTransaction {
         override fun lock() = run
         override fun report(request: UUID) = saved?.takeIf { it.clientRequestId == request.toString() }
         override fun market(run: LockedSimulation) = state
-        override fun closeMarket(state: MarketState, owner: UUID, day: Int): ClosingEquity {
-            this@NextDayTest.state = state
+        override fun closeMarket(close: DayClose, run: LockedSimulation): ClosingEquity {
+            closes.add(close)
+            state = close.market
             return ClosingEquity(BigDecimal("99.00"), BigDecimal("-1.00"))
         }
         override fun save(report: DailyReport) {
@@ -44,6 +51,8 @@ class NextDayTest {
         assertEquals("99.00", report.equityUsd)
         assertEquals("-1.00", report.equityChangeUsd)
         assertEquals("BEGINNER", report.completedDifficulty)
+        assertEquals("INVESTOR", report.currentDifficulty)
+        assertEquals(true, report.difficultyChanged)
         assertEquals("INVESTOR", tx.advance(owner, game, UUID.randomUUID(), 13).completedDifficulty)
     }
 
@@ -55,6 +64,69 @@ class NextDayTest {
         reject("GAME_NOT_FOUND", 12, UUID.randomUUID())
         reject("GAME_INACTIVE", 13, request = UUID.randomUUID())
         assertSame(first, tx.advance(owner, game, key, 12))
+    }
+
+    @Test fun transitionsFollowEachCompletedStage() {
+        for (day in listOf(12, 24, 36, 48)) {
+            run = run.copy(day = day)
+            val transition = tx.advance(owner, game, UUID.randomUUID(), day)
+            assertEquals(true, transition.difficultyChanged)
+            val next = tx.advance(owner, game, UUID.randomUUID(), day + 1)
+            assertEquals(transition.currentDifficulty, next.completedDifficulty)
+            assertEquals(false, next.difficultyChanged)
+        }
+    }
+
+    private fun selectEvent(type: EventTemplate) {
+        val seed = (0L..5000L).first {
+            RandomEventEngine.generate(it, 49, state, run.cashBalanceUsd)?.type == type
+        }
+        run = run.copy(day = 49, seed = seed)
+    }
+
+    @Test fun expensesAreAppliedBeforeSnapshotAndReplayDoesNotChargeAgain() {
+        selectEvent(EventTemplate.UNEXPECTED_EXPENSES)
+        val first = tx.advance(owner, game, key, 49)
+        assertEquals(0, closes.single().cash.signum())
+        assertEquals("UNEXPECTED_EXPENSES", first.event?.eventType)
+        assertEquals("10.00", first.event?.cashLossUsd)
+        val json = Json.encodeToString(first)
+        assertFalse("seed" in json || "trendDays" in json || "trendRate" in json)
+        saved = Json.decodeFromString<DailyReport>(json)
+        assertEquals(first, tx.advance(owner, game, key, 49))
+        assertEquals(1, closes.size)
+    }
+
+    @Test fun reportRateIsUsedInClosingPriceAndEarlierReportsStillDecode() {
+        selectEvent(EventTemplate.CORPORATE_SCANDAL)
+        val before = state
+        val report = tx.advance(owner, game, key, 49)
+        val event = assertNotNull(report.event)
+        assertEquals("ABC", event.targetTicker)
+        assertEquals("CORPORATE_SCANDAL", event.eventType)
+        val modifiers = mapOf("ABC" to assertNotNull(event.effectRate).toBigDecimal())
+        assertEquals(MarketSimulationEngine.resolve(run.seed, 49, before, modifiers), state)
+        assertEquals(run.cashBalanceUsd, closes.single().cash)
+        val legacy = Json.decodeFromString<DailyReport>("""{
+            "gameId":"$game","clientRequestId":"$key","completedDay":49,
+            "currentDay":50,"completedDifficulty":"SURVIVOR","marketTrend":"BULL"
+        }""")
+        assertNull(legacy.event)
+        saved = legacy
+        assertSame(legacy, tx.advance(owner, game, key, 49))
+        assertEquals(1, closes.size)
+    }
+
+    @Test fun bankruptcyBypassesLimitsAndIsPermanent() {
+        selectEvent(EventTemplate.BANKRUPTCY)
+        val report = tx.advance(owner, game, key, 49)
+        assertEquals("ABC", report.event?.targetTicker)
+        assertEquals("-1.00000000", report.event?.effectRate)
+        val dead = state.assets.getValue("ABC")
+        assertEquals(AssetStatus.BANKRUPT, dead.status)
+        assertEquals(BigDecimal("0.00"), dead.price)
+        tx.advance(owner, game, UUID.randomUUID(), 50)
+        assertEquals(dead, state.assets.getValue("ABC"))
     }
 
     @Test fun lastPlayableTransitionStopsAtSixty() {

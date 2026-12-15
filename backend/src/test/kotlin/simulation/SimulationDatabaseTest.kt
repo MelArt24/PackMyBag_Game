@@ -88,7 +88,7 @@ class SimulationDatabaseTest {
         val other = tokens.issue(UUID.randomUUID(), UUID.randomUUID(), Instant.now())
         val path = "/games/$game"
         val key = UUID.randomUUID()
-        fun snapshot() = listOf("simulation_runs", "game_asset_states", "game_price_history", "portfolio_snapshots", "game_daily_reports")
+        fun snapshot() = listOf("simulation_runs", "game_asset_states", "game_price_history", "portfolio_snapshots", "game_events", "game_daily_reports")
             .map { pool.read("SELECT jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t))::text FROM $it t") }
         testApplication {
             environment { config = MapApplicationConfig() }
@@ -130,8 +130,11 @@ class SimulationDatabaseTest {
             assertEquals(HttpStatusCode.NotFound, next(key, 1, other).status)
             val report = Json.decodeFromString<DailyReport>(first)
             assertEquals(2, report.currentDay)
-            assertEquals("10000.00", report.equityUsd)
-            assertEquals("0.00", report.equityChangeUsd)
+            val loss = report.event?.cashLossUsd?.toBigDecimal() ?: BigDecimal("0.00")
+            assertEquals((BigDecimal("10000.00") - loss).toPlainString(), report.equityUsd)
+            assertEquals(loss.negate().toPlainString(), report.equityChangeUsd)
+            assertEquals(if (report.event == null) "0" else "1",
+                pool.read("SELECT count(*) FROM game_events WHERE game_day = 1"))
             assertEquals(HttpStatusCode.Conflict, next(key, 2).status)
             assertEquals(HttpStatusCode.Conflict, next(UUID.randomUUID(), 1).status)
             val results = coroutineScope { List(2) { async { next(UUID.randomUUID(), 2).status } }.awaitAll() }

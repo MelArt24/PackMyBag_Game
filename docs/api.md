@@ -291,7 +291,7 @@ POST `/games/{gameId}/next-day` accepts JSON with a UUID and an integer day.
 {"clientRequestId":"512c1d40-a1f7-4a08-9fc1-1a00895ac91c","expectedDay":12}
 ```
 
-200 OK returns the saved report. The difficulty describes the completed day.
+200 OK returns the saved report. The completed day determines the difficulty used for resolution.
 
 ```json
 {
@@ -300,6 +300,15 @@ POST `/games/{gameId}/next-day` accepts JSON with a UUID and an integer day.
   "completedDay":12,
   "currentDay":13,
   "completedDifficulty":"BEGINNER",
+  "currentDifficulty":"INVESTOR",
+  "difficultyChanged":true,
+  "event":{
+    "eventType":"SECTOR_CRISIS",
+    "targetTicker":null,
+    "targetSector":"ENERGY",
+    "effectRate":"-0.11250000",
+    "cashLossUsd":null
+  },
   "marketTrend":"BULL",
   "equityUsd":"10125.50",
   "equityChangeUsd":"-12.20"
@@ -322,7 +331,28 @@ with two decimal places. The change compares the completed day with the
 immediately preceding snapshot, including Day 0 for Day 1. A missing prior
 snapshot in an upgraded game leaves the change unavailable. Legacy reports
 can lack both fields. Clients should handle absent or null values.
-Events, startup payouts, progression and game results remain pending.
+New reports include `currentDifficulty` for `currentDay` and a boolean
+`difficultyChanged`. The stage changes after completing days 12, 24, 36
+and 48. Earlier stored reports may omit these fields. A missing or null
+`event` means no event was recorded for `completedDay`. A retry returns
+the original outcome, even after the game enters another stage.
+
+| eventType | Target | Effect |
+|---|---|---|
+| ECONOMIC_BOOM, MARKET_CRASH | All active assets | Signed rate |
+| SECTOR_BOOM, SECTOR_CRISIS | Active assets in `targetSector` | Signed rate |
+| COMPANY_SUCCESS, CORPORATE_SCANDAL | Active `targetTicker` | Signed rate |
+| BANKRUPTCY | Active `targetTicker` | `-1.00000000`, permanent zero price |
+| UNEXPECTED_EXPENSES | Cash | Actual `cashLossUsd` |
+
+Unused target and effect fields are null. `effectRate` is a decimal string
+with eight fractional digits after difficulty scaling. For example,
+`-0.11250000` contributes ?11.25% to the daily rate before the combined
+price limit. The final price also reflects trends and volatility.
+`cashLossUsd` is a nonnegative two-place USD string capped at available
+cash, including `"0.00"`. Closing equity includes the event's effects.
+No future events, random seeds or hidden trends are returned.
+Startup payouts, progression and game results remain pending.
 
 ### 6.2 Market
 

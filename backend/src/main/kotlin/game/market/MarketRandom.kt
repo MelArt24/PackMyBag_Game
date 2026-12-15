@@ -6,7 +6,7 @@ import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.SplittableRandom
 
-internal enum class Mechanic { GLOBAL, COMPANY, VOLATILITY }
+internal enum class Mechanic { GLOBAL, COMPANY, VOLATILITY, EVENT }
 
 internal class MarketRandom(seed: Long, day: Int, mechanic: Mechanic, ticker: String = "") {
     private val random: SplittableRandom
@@ -25,8 +25,7 @@ internal class MarketRandom(seed: Long, day: Int, mechanic: Mechanic, ticker: St
     fun trend(rates: ClosedRange<BigDecimal>, days: IntRange) =
         Trend(sample(rates), random.nextInt(days.first, days.last + 1))
 
-    fun sample(range: ClosedRange<BigDecimal>): BigDecimal {
-        val scale = GameConfig.RATE_SCALE
+    fun sample(range: ClosedRange<BigDecimal>, scale: Int = GameConfig.RATE_SCALE): BigDecimal {
         val min = range.start.movePointRight(scale).intValueExact()
         val max = range.endInclusive.movePointRight(scale).intValueExact()
         return BigDecimal.valueOf(random.nextInt(min, max + 1).toLong(), scale)
