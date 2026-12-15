@@ -1,5 +1,4 @@
 [versions]
-ktor = "3.6.1"
 agp = "9.4.1"
 coreKtx = "1.19.1"
 coreSplashscreen = "1.2.0"
@@ -14,8 +13,6 @@ composeBom = "2026.02.01"
 navigationCompose = "2.10.2"
 
 [libraries]
-ktor-client-cio = { module = "io.ktor:ktor-client-cio", version.ref = "ktor" }
-androidx-lifecycle-process = { module = "androidx.lifecycle:lifecycle-process", version.ref = "lifecycleRuntimeKtx" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 androidx-core-splashscreen = { module = "androidx.core:core-splashscreen", version.ref = "coreSplashscreen" }
 androidx-navigation-compose = { module = "androidx.navigation:navigation-compose", version.ref = "navigationCompose" }

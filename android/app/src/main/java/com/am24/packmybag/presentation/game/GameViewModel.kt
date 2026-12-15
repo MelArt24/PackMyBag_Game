@@ -1,0 +1,191 @@
+package com.am24.packmybag.presentation.game
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.am24.packmybag.data.game.*
+import com.am24.packmybag.domain.AuthException
+import com.am24.packmybag.domain.AuthProblem
+import java.math.BigDecimal
+import java.util.UUID
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+internal data class GameUiState(
+    val sessionId: String? = null,
+    val game: Game? = null,
+    val result: GameResult? = null,
+    val report: DailyReport? = null,
+    val busy: Boolean = true,
+    val synchronized: Boolean = false,
+    val retryPending: Boolean = false,
+    val error: String? = null,
+    val revision: Int = 0,
+)
+
+internal class GameViewModel(
+    val session: StateFlow<String?>,
+    val repository: GameRepository,
+    private val onGameChanged: (String) -> Unit = {},
+    scope: CoroutineScope? = null,
+) : ViewModel() {
+    private val workScope = scope ?: viewModelScope
+    private val mutableState = MutableStateFlow(GameUiState())
+    val state = mutableState.asStateFlow()
+    private var job: Job? = null
+    private var pending: (suspend (String) -> Unit)? = null
+
+    init {
+        workScope.launch {
+            session.collect { id ->
+                job?.cancel()
+                pending = null
+                mutableState.value = GameUiState(sessionId = id, busy = false)
+                if (id != null) refresh()
+            }
+        }
+    }
+
+    fun refresh() = runOperation { id ->
+        val error = synchronize(id)
+        onGameChanged(id)
+        update { it.copy(error = error) }
+    }
+
+    fun create() {
+        val current = state.value
+        if (!current.synchronized || (current.game != null && current.result == null) || pending != null) return
+        runOperation { id ->
+            val failure = gameFailure {
+                val created = repository.create(id)
+                ensureSession(id)
+                adopt(created)
+            }
+            val syncError = if (failure != null) synchronize(id) else null
+            onGameChanged(id)
+            update { it.copy(error = syncError ?: failure?.message?.takeIf { state.value.game == current.game }) }
+        }
+    }
+
+    fun nextDay() = mutate { game ->
+        val request = NextDayRequest(newId(), game.currentDay)
+        val operation: suspend (String) -> Unit = { id ->
+            val report = repository.nextDay(id, game.id, request)
+            ensureSession(id)
+            update { it.copy(report = report, result = report.gameResult) }
+        }
+        operation
+    }
+
+    fun trade(assetId: String, side: TradeSide, quantity: BigDecimal) = mutate { game ->
+        val request = TradeRequest(newId(), game.id, assetId, side, quantity, game.currentDay)
+        val operation: suspend (String) -> Unit = { id -> repository.trade(id, request) }
+        operation
+    }
+
+    fun invest(offerId: String, amount: BigDecimal) = mutate { game ->
+        val request = InvestRequest(newId(), offerId, game.currentDay, amount)
+        val operation: suspend (String) -> Unit = { id -> repository.invest(id, game.id, request) }
+        operation
+    }
+
+    fun retryMutation() {
+        val operation = pending ?: return
+        submit(operation)
+    }
+
+    fun dismissReport() = update { it.copy(report = null) }
+
+    private fun mutate(build: (Game) -> suspend (String) -> Unit) {
+        val current = state.value
+        val game = current.game ?: return
+        if (!current.synchronized || current.result != null || pending != null) return
+        submit(build(game))
+    }
+
+    private fun submit(operation: suspend (String) -> Unit) = runOperation { id ->
+        val failure = gameFailure { operation(id) }
+        ensureSession(id)
+        pending = operation.takeIf { failure?.uncertain == true }
+        val syncError = synchronize(id)
+        onGameChanged(id)
+        update {
+            it.copy(
+                retryPending = pending != null,
+                error = listOfNotNull(failure?.message, syncError).distinct().joinToString(" ").ifEmpty { null },
+            )
+        }
+    }
+
+    private suspend fun synchronize(id: String): String? {
+        update { it.copy(synchronized = false) }
+        val failure = gameFailure {
+            val latest = repository.active(id)
+            ensureSession(id)
+            val last = state.value.game
+            if (latest != null) {
+                adopt(latest)
+            } else if (last != null) {
+                val result = state.value.result ?: repository.result(id, last.id)
+                ensureSession(id)
+                update { it.copy(result = result) }
+            }
+            update { it.copy(synchronized = true, revision = it.revision + 1) }
+        }
+        return failure?.message
+    }
+
+    private fun adopt(game: Game) {
+        if (state.value.game?.id != game.id) {
+            pending = null
+            update { it.copy(report = null, retryPending = false) }
+        }
+        update { it.copy(game = game, result = null, synchronized = true, revision = it.revision + 1) }
+    }
+
+    private fun runOperation(block: suspend (String) -> Unit) {
+        val current = state.value
+        val id = current.sessionId ?: return
+        if (current.busy || session.value != id) return
+        update { it.copy(busy = true, error = null) }
+        job = workScope.launch {
+            try {
+                block(id)
+            } finally {
+                if (session.value == id) update { it.copy(busy = false) }
+            }
+        }
+    }
+
+    private fun update(transform: (GameUiState) -> GameUiState) {
+        val current = state.value
+        if (current.sessionId == session.value) mutableState.value = transform(current)
+    }
+
+    private suspend fun ensureSession(id: String) {
+        currentCoroutineContext().ensureActive()
+        if (session.value != id) throw kotlinx.coroutines.CancellationException("Game session changed")
+    }
+
+    private fun newId() = UUID.randomUUID().toString()
+}
+
+private data class Failure(val message: String, val uncertain: Boolean)
+
+private suspend fun gameFailure(block: suspend () -> Unit): Failure? = try {
+    block()
+    null
+} catch (failure: GameApiException) {
+    Failure(failure.code ?: "The game service could not confirm the request.", failure.uncertain)
+} catch (failure: AuthException) {
+    Failure(
+        if (failure.problem == AuthProblem.Connection) "Could not connect to the game service."
+        else "The game session is unavailable.",
+        failure.problem == AuthProblem.Connection || failure.problem == AuthProblem.Service,
+    )
+}

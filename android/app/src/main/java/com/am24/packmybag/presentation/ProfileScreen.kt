@@ -29,8 +29,6 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.am24.packmybag.R
-import com.am24.packmybag.domain.PortfolioProblem
-import com.am24.packmybag.domain.ValuationStatus
 import com.am24.packmybag.presentation.progression.ProgressionStatus
 import com.am24.packmybag.presentation.progression.ProgressionUiState
 import com.am24.packmybag.presentation.auth.AuthUiState
@@ -47,12 +45,8 @@ internal fun ProfileScreen(
     modifier: Modifier = Modifier,
     authState: AuthUiState = AuthUiState(),
     progression: ProgressionUiState = ProgressionUiState(),
-    portfolio: PortfolioUiState = PortfolioUiState(missing = true),
     onRefreshProgression: () -> Unit = {},
-    onRefreshPortfolio: () -> Unit = {},
-    history: @Composable () -> Unit = {},
 ) {
-    val money = remember { NumberFormat.getCurrencyInstance(Locale.US) }
     val account = progression.profile
     val level = account?.progression
     val percent = remember { NumberFormat.getPercentInstance().apply { maximumFractionDigits = 1 } }
@@ -151,33 +145,6 @@ internal fun ProfileScreen(
                         .padding(horizontal = 16.dp, vertical = 8.dp)
                 )
             }
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                stringResource(R.string.profile_total_assets),
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            val value = portfolio.portfolio?.totalValueUsd
-            if (value != null) Text(money.format(value), fontSize = 36.sp, fontWeight = FontWeight.SemiBold)
-            if (portfolio.loading || (portfolio.portfolio == null && !portfolio.missing && portfolio.problem == null)) {
-                Text(stringResource(if (portfolio.portfolio == null) R.string.portfolio_loading else R.string.portfolio_refreshing))
-            }
-            if (portfolio.missing) Text(stringResource(R.string.portfolio_missing))
-            portfolio.problem?.let { PortfolioWarning(it.message) }
-            if (portfolio.problem != null && value != null) PortfolioWarning(R.string.portfolio_outdated)
-            when {
-                portfolio.portfolio?.valuationStatus == ValuationStatus.STALE_QUOTES -> PortfolioWarning(R.string.portfolio_stale)
-                portfolio.portfolio != null && value == null -> PortfolioWarning(R.string.portfolio_unavailable)
-            }
-            if (!portfolio.missing) {
-                TextButton(onClick = onRefreshPortfolio, enabled = !portfolio.loading) {
-                    Text(stringResource(R.string.progression_refresh_portfolio))
-                }
-            }
-        }
-        if (!portfolio.missing && portfolio.problem != PortfolioProblem.SimulationChanged) {
-            ProfileCard { history() }
         }
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(

@@ -3,11 +3,10 @@ package com.am24.packmybag.auth
 import com.am24.packmybag.data.auth.AuthApi
 import com.am24.packmybag.data.auth.RefreshTokenStore
 import com.am24.packmybag.data.auth.AuthRepositoryImpl
-import com.am24.packmybag.data.trading.TradeError
-import com.am24.packmybag.data.trading.TradeRequest
-import com.am24.packmybag.data.trading.TradeResult
-import com.am24.packmybag.data.trading.TradeSide
-import com.am24.packmybag.data.trading.TradingApi
+import com.am24.packmybag.data.game.GameApiException
+import com.am24.packmybag.data.game.GameRepository
+import com.am24.packmybag.data.game.TradeRequest
+import com.am24.packmybag.data.game.TradeSide
 import com.am24.packmybag.domain.AuthException
 import com.am24.packmybag.domain.AuthProblem
 import com.am24.packmybag.domain.SessionStatus
@@ -131,15 +130,17 @@ class AuthRepositoryImplTest {
         responses.add(200 to tokens("initial", "a".repeat(43)))
         repository.signIn("user@example.com", "Password123")
         val sessionId = checkNotNull(repository.authenticatedSessionId.value)
-        val trading = TradingApi(api.http, repository)
+        val game = GameRepository(api.http, repository)
         val request = TradeRequest(
             UUID.randomUUID().toString(), UUID.randomUUID().toString(), UUID.randomUUID().toString(),
-            TradeSide.BUY, "0.125",
+            TradeSide.BUY, "0.125".toBigDecimal(), expectedDay = 3,
         )
         responses.add(401 to "")
         responses.add(200 to tokens("replacement", "b".repeat(43)))
         responses.add(422 to """{"code":"INSUFFICIENT_CASH"}""")
-        assertEquals(TradeResult.Rejected(TradeError.INSUFFICIENT_CASH), trading.execute(sessionId, request))
+        val rejection = runCatching { game.trade(sessionId, request) }.exceptionOrNull() as GameApiException
+        assertEquals(422, rejection.status)
+        assertEquals("INSUFFICIENT_CASH", rejection.code)
         assertEquals(sessionId, repository.authenticatedSessionId.value)
         val trades = requests.filter { it.path == "/trades" }
         assertEquals(listOf("Bearer initial", "Bearer replacement"), trades.map { it.authorization })
@@ -149,7 +150,7 @@ class AuthRepositoryImplTest {
         responses.add(401 to "")
         responses.add(200 to tokens("second replacement", "c".repeat(43)))
         responses.add(401 to "")
-        val failure = runCatching { trading.execute(sessionId, request) }.exceptionOrNull()
+        val failure = runCatching { game.trade(sessionId, request) }.exceptionOrNull()
         assertEquals(AuthProblem.SessionExpired, (failure as AuthException).problem)
         assertEquals(SessionStatus.SignedOut, repository.session.value)
         assertNull(repository.authenticatedSessionId.value)

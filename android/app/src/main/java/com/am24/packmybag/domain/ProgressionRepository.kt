@@ -34,13 +34,8 @@ internal data class Achievement(
     val unlockedAt: Instant?,
 )
 
-internal data class ProgressionEventResult(
-    val newlyUnlockedAchievements: List<Achievement>,
-    val progression: Progression,
-)
-
 internal enum class ProgressionProblem {
-    Connection, SessionExpired, MissingProfile, Service, InvalidEvent, AssetNotFound, UnsupportedAsset,
+    Connection, SessionExpired, MissingProfile, Service,
 }
 
 internal class ProgressionException(val problem: ProgressionProblem) : Exception()

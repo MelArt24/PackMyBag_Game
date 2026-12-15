@@ -46,9 +46,6 @@ internal fun ProgressionProblem.message(): Int = when (this) {
     ProgressionProblem.SessionExpired -> R.string.progression_session_expired
     ProgressionProblem.MissingProfile -> R.string.progression_missing_profile
     ProgressionProblem.Service -> R.string.progression_service
-    ProgressionProblem.InvalidEvent -> R.string.progression_invalid_event
-    ProgressionProblem.AssetNotFound -> R.string.asset_catalog_not_found
-    ProgressionProblem.UnsupportedAsset -> R.string.progression_unsupported_asset
 }
 
 @Composable

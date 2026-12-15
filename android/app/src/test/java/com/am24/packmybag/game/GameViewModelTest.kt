@@ -1,0 +1,195 @@
+package com.am24.packmybag.game
+
+import com.am24.packmybag.data.game.GameRepository
+import com.am24.packmybag.data.game.TradeSide
+import com.am24.packmybag.data.network.HttpResponse
+import com.am24.packmybag.domain.AuthException
+import com.am24.packmybag.domain.AuthProblem
+import com.am24.packmybag.presentation.game.GameViewModel
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Test
+
+class GameViewModelTest {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    private val session = MutableStateFlow<String?>(null)
+    private var day: Int? = 1
+    private var gameId = "game"
+    private val requests = mutableListOf<String>()
+    private var onNext: suspend (String) -> HttpResponse = { error("Unexpected Next Day") }
+    private var onCreate: suspend () -> HttpResponse = { error("Unexpected create") }
+    private var onTrade: suspend (String) -> HttpResponse = { error("Unexpected trade") }
+    private val model = GameViewModel(session, GameRepository { _, method, path, body ->
+        requests += "$method $path"
+        when (path) {
+            "games/active" -> day?.let { HttpResponse(200, activeGame(it)) }
+                ?: HttpResponse(404, """{"error":"Active game not found"}""")
+            "games" -> { assertNull(body); onCreate() }
+            "games/$gameId/next-day" -> onNext(requireNotNull(body))
+            "games/$gameId/result" -> HttpResponse(200, resultJson)
+            "trades" -> onTrade(requireNotNull(body))
+            else -> error("Unexpected path $path")
+        }
+    }, scope = scope)
+    private val state get() = model.state.value
+
+    @After
+    fun tearDown() = scope.cancel()
+
+    @Test
+    fun uncertainNextDayKeepsOriginalRequestAfterServerDayAdvances() {
+        session.value = "account"
+        val release = CompletableDeferred<Unit>()
+        val posted = mutableListOf<String>()
+        onNext = { body ->
+            posted += body
+            if (posted.size == 1) {
+                release.await()
+                day = 2
+                throw AuthException(AuthProblem.Connection)
+            }
+            HttpResponse(200, report(body))
+        }
+
+        model.nextDay()
+        model.nextDay()
+        assertTrue(state.busy)
+        assertEquals(1, posted.size)
+        release.complete(Unit)
+        assertTrue(state.retryPending)
+        assertEquals(2, state.game?.currentDay)
+        assertNull(state.report)
+
+        val revision = state.revision
+        model.nextDay()
+        assertEquals(1, posted.size)
+        model.retryMutation()
+        assertEquals(listOf(posted.first(), posted.first()), posted)
+        assertEquals(1, state.report?.completedDay)
+        assertEquals(2, state.game?.currentDay)
+        assertFalse(state.retryPending)
+        assertTrue(state.revision > revision)
+    }
+
+    @Test
+    fun staleDayReloadsActiveGameAndNextAttemptUsesNewDayAndId() {
+        session.value = "account"
+        val posted = mutableListOf<String>()
+        onNext = { body ->
+            posted += body
+            if (posted.size == 1) {
+                day = 3
+                HttpResponse(409, """{"error":"STALE_DAY"}""")
+            } else {
+                day = 4
+                HttpResponse(200, report(body))
+            }
+        }
+
+        model.nextDay()
+        assertEquals(3, state.game?.currentDay)
+        assertEquals("STALE_DAY", state.error)
+        assertFalse(state.retryPending)
+        model.nextDay()
+        assertEquals(3, field(posted[1], "expectedDay").int)
+        assertNotEquals(field(posted[0], "clientRequestId"), field(posted[1], "clientRequestId"))
+        assertEquals(4, state.game?.currentDay)
+    }
+
+    @Test
+    fun tradeCompletionLoadsResultAndNewGameClearsOldState() {
+        session.value = "account"
+        onTrade = { body ->
+            assertEquals("0.000001", field(body, "quantity").content)
+            assertTrue(field(body, "quantity").isString)
+            assertEquals("game", field(body, "simulationId").content)
+            assertEquals(1, field(body, "expectedDay").int)
+            val id = field(body, "clientRequestId").content
+            day = null
+            HttpResponse(201, """{
+                "transactionId":"trade","clientRequestId":"$id","simulationId":"game",
+                "assetId":"asset","side":"SELL","quantity":"0.000001","unitPriceUsd":"0.01",
+                "grossAmountUsd":"0.00","feeUsd":"0.00","gameDay":1,"realizedPnlUsd":"0.00",
+                "executedAt":"2026-12-15T10:00:00Z"
+            }""")
+        }
+
+        model.trade("asset", TradeSide.SELL, "0.000001".toBigDecimal())
+        assertEquals("LOST", state.result?.status)
+        assertTrue("GET games/game/result" in requests)
+        assertNull(state.error)
+
+        onCreate = {
+            gameId = "new-game"
+            day = 1
+            HttpResponse(201, activeGame(1))
+        }
+        model.create()
+        assertEquals("new-game", state.game?.id)
+        assertNull(state.result)
+        assertNull(state.report)
+    }
+
+    @Test
+    fun uncertainCreationLooksUpExistingGameBeforeAllowingAnotherPost() {
+        day = null
+        session.value = "account"
+        assertTrue(state.synchronized)
+        assertNull(state.game)
+        onCreate = {
+            day = 1
+            throw AuthException(AuthProblem.Connection)
+        }
+
+        model.create()
+        model.create()
+        assertEquals("game", state.game?.id)
+        assertEquals(listOf("GET games/active", "POST games", "GET games/active"), requests)
+    }
+
+    @Test
+    fun logoutDropsPendingOperationAndReport() {
+        session.value = "account"
+        onNext = { HttpResponse(503, "") }
+        model.nextDay()
+        assertTrue(state.retryPending)
+
+        session.value = null
+        assertNull(state.game)
+        assertNull(state.report)
+        assertFalse(state.retryPending)
+        model.retryMutation()
+        assertEquals(1, requests.count { it == "POST games/game/next-day" })
+    }
+
+    private fun activeGame(day: Int) = """{
+        "id":"$gameId","initialCashUsd":"10000.00","cashBalanceUsd":"0.00","status":"ACTIVE",
+        "currentDay":$day,"maxDays":60,"difficulty":"BEGINNER","targetEquityUsd":"20000.00","marketTrend":"BULL"
+    }"""
+
+    private fun report(body: String): String {
+        val id = field(body, "clientRequestId").content
+        val previous = field(body, "expectedDay").int
+        return """{
+            "gameId":"$gameId","clientRequestId":"$id","completedDay":$previous,"currentDay":${previous + 1},
+            "completedDifficulty":"BEGINNER","marketTrend":"BULL"
+        }"""
+    }
+
+    private fun field(body: String, field: String) = Json.parseToJsonElement(body).jsonObject.getValue(field).jsonPrimitive
+
+    private val resultJson = """{
+        "status":"LOST","initialCapitalUsd":"10000.00","finalEquityUsd":"100.00","targetEquityUsd":"20000.00",
+        "totalPnlUsd":"-9900.00","returnPercent":"-99.00","completedDays":0,"tradeCount":1,"completionXp":0
+    }"""
+}
