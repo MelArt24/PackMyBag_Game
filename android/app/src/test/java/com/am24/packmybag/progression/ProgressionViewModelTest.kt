@@ -1,5 +1,8 @@
 package com.am24.packmybag.progression
 
+import com.am24.packmybag.data.game.AchievementUnlock
+import com.am24.packmybag.data.game.ProgressionAward
+
 import com.am24.packmybag.domain.*
 import com.am24.packmybag.presentation.progression.ProgressionBanner
 import com.am24.packmybag.presentation.progression.ProgressionViewModel
@@ -49,6 +52,25 @@ class ProgressionViewModelTest {
         assertEquals(expected, state.queue)
         model.dismiss("first", expected.first())
         assertEquals(expected.drop(1), state.queue)
+    }
+
+    @Test
+    fun tradeAwardQueuesUnlockOnceAndSurvivesAnOlderCatalogResponse() {
+        session.value = "first"
+        val earned = unlock("TRADE")
+        val award = ProgressionAward(
+            listOf(AchievementUnlock(
+                earned.code, earned.name, earned.description, earned.xpReward.toInt(),
+                earned.iconKey, earned.unlockedColor, earned.unlockedAt.toString(),
+            )), 1, 1, 1, 1,
+        )
+        model.recordTradeAward("previous-session", award)
+        assertTrue(state.queue.isEmpty())
+        model.recordTradeAward("first", award)
+        model.recordTradeAward("first", award)
+        model.refresh("first")
+        assertEquals(listOf(ProgressionBanner.Unlock(earned)), state.queue)
+        assertEquals(listOf(earned), state.catalog)
     }
 
     @Test

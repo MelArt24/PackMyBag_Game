@@ -155,14 +155,14 @@ private fun EventDetails(event: EventReport) {
 }
 
 @Composable
-private fun GamePanel(content: @Composable ColumnScope.() -> Unit) {
+internal fun GamePanel(content: @Composable ColumnScope.() -> Unit) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
     }
 }
 
 @Composable
-private fun GameMetric(label: Int, value: String) {
+internal fun GameMetric(label: Int, value: String) {
     Text(stringResource(R.string.game_metric, stringResource(label), value))
 }
 
@@ -170,15 +170,15 @@ private fun gameLabel(value: String) =
     value.replace('_', ' ').lowercase().replaceFirstChar { it.titlecase() }
 
 @Composable
-private fun usd(value: BigDecimal): String =
+internal fun usd(value: BigDecimal, maxFractionDigits: Int = 2): String =
     NumberFormat.getCurrencyInstance(LocalConfiguration.current.locales[0]).apply {
         currency = Currency.getInstance("USD")
         minimumFractionDigits = 2
-        maximumFractionDigits = 2
+        maximumFractionDigits = maxFractionDigits
     }.format(value)
 
 @Composable
-private fun percent(percentagePoints: BigDecimal): String =
+internal fun percent(percentagePoints: BigDecimal): String =
     NumberFormat.getPercentInstance(LocalConfiguration.current.locales[0]).apply {
         maximumFractionDigits = 2
     }.format(percentagePoints.movePointLeft(2))

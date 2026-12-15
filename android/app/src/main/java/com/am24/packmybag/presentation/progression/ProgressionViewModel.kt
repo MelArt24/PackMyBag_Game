@@ -2,7 +2,10 @@ package com.am24.packmybag.presentation.progression
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.am24.packmybag.data.game.ProgressionAward
 import com.am24.packmybag.domain.*
+import java.time.Instant
+import java.time.format.DateTimeParseException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -126,6 +129,28 @@ internal class ProgressionViewModel(
         if (session.value == id && current.sessionId == id && current.queue.firstOrNull() == banner) {
             mutableState.value = current.copy(queue = current.queue.drop(1))
         }
+    }
+
+    fun recordTradeAward(id: String, award: ProgressionAward) {
+        if (session.value != id) return
+        if (state.value.sessionId != id) syncSession()
+        val current = state.value
+        val unlocks = award.newlyUnlockedAchievements.map { item ->
+            val unlockedAt = try {
+                Instant.parse(item.unlockedAt)
+            } catch (_: DateTimeParseException) {
+                null
+            }
+            Achievement(
+                item.code, item.name, item.description, item.xpReward.toLong(),
+                item.iconKey, item.unlockedColor, true, unlockedAt,
+            )
+        }
+        if (unlocks.isEmpty()) return
+        mutableState.value = current.copy(
+            catalog = mergeCatalog(current.catalog.orEmpty(), unlocks),
+            queue = current.queue + notifications.achievements(unlocks, explicit = true),
+        )
     }
 
     private suspend fun <T> fetch(block: suspend () -> T): Pair<T?, ProgressionProblem?> = try {

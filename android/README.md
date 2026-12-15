@@ -35,7 +35,31 @@ The game repository follows the implemented route contracts in the
 and in the older Android guides predates these contracts. Market
 prices, equity, venture amounts and quantities use decimal strings on the
 wire and BigDecimal in Android. Gameplay displays server day, balances
-and outcomes. The market and portfolio history lists use game days.
+and outcomes.
+
+## Market and trading
+
+Market reads the selected run's catalog. Search matches ticker and
+company name, and sector chips filter the catalog. Game synchronization
+reloads the market and asset data after Next Day, trade execution or a
+manual refresh. Changing runs resets the navigation and market filters.
+
+Asset Details takes position values from the server portfolio, including
+weighted average cost and unrealized profit or loss. The price chart
+reuses HistoricalLineChart and the existing Vico version (2.4.3). Its
+7D, 14D, 30D and ALL filters work locally and end on the latest stored
+closing day. The initial price appears on Day 0, and zero prices after
+bankruptcy remain visible. Game Result links to the archived market in
+read-only mode.
+
+Trade preview accepts up to six quantity decimals. It rounds gross and
+the 0.25% fee on gross separately to cents using HALF_UP. MAX BUY finds
+the largest affordable quantity using the rounded fee. SELL supports
+positive gross below $1 and accepts zero gross only for full liquidation.
+Estimates use the displayed price and the server validates the order at
+execution. A successful trade reloads game and portfolio state and sends
+newly unlocked achievements to the shared progression queue. The queue's
+existing deduplication covers retried trades and catalog refreshes.
 
 Game mutations run one at a time. A failed or uncertain create triggers
 an active-run lookup before another create is allowed. For an uncertain
@@ -51,7 +75,8 @@ offer manual refresh.
 
 Pending mutations, the daily report and the known run ID live in the
 activity ViewModel. They survive configuration changes and clear on
-logout or run replacement. The ViewModel shows each completed day's
+logout. A run replacement clears its report while an unconfirmed request
+retains its original game ID for replay. The ViewModel shows each completed day's
 report once, including when a retry returns a stored response. Process
 restart restores the active run.
 The API provides neither a latest archived-run lookup nor a daily report
@@ -60,6 +85,8 @@ run through the current API.
 
 ## Verification
 
-Run `.\gradlew.bat test --console=plain` from this directory. The game
-repository and ViewModel tests use simulated HTTP responses. Auth tests
-exercise session rotation with a local HTTP server.
+Run `.\gradlew.bat :app:compileDebugKotlin :app:testDebugUnitTest --console=plain`
+from this directory. The game repository and ViewModel tests use simulated
+HTTP responses. Market tests cover history windows, quantity precision,
+rounded commission, MAX BUY and full liquidation. Auth tests exercise
+session rotation with a local HTTP server.

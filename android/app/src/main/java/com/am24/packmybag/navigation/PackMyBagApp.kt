@@ -15,7 +15,6 @@ import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.*
 import androidx.navigation.toRoute
 import com.am24.packmybag.R
-import com.am24.packmybag.data.game.TradeSide
 import com.am24.packmybag.domain.SessionStatus
 import com.am24.packmybag.presentation.MilestonesScreen
 import com.am24.packmybag.presentation.ProfileScreen
@@ -104,13 +103,22 @@ private fun GameNavigation(
                 val message = when (it) {
                     "STALE_DAY" -> stringResource(R.string.game_stale_day)
                     "STALE_GAME_STATE" -> stringResource(R.string.game_stale_state)
+                    "ASSET_BANKRUPT" -> stringResource(R.string.trade_bankrupt)
+                    "SIMULATION_INACTIVE" -> stringResource(R.string.trade_game_inactive)
+                    "MINIMUM_BUY_AMOUNT" -> stringResource(R.string.trade_minimum)
+                    "ZERO_GROSS_AMOUNT" -> stringResource(R.string.trade_full_liquidation)
+                    "INSUFFICIENT_CASH" -> stringResource(R.string.trade_insufficient_cash)
+                    "INSUFFICIENT_HOLDINGS" -> stringResource(R.string.trade_insufficient_holdings)
+                    "IDEMPOTENCY_CONFLICT" -> stringResource(R.string.trade_request_conflict)
+                    "INVALID_QUANTITY", "UNSUPPORTED_PRECISION", "NUMERIC_OVERFLOW" ->
+                        stringResource(R.string.trade_amount_invalid)
                     else -> it
                 }
                 Text(message, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error)
             }
             if (state.retryPending) {
                 TextButton(onClick = game::retryMutation, enabled = !state.busy) { Text(stringResource(R.string.game_retry_request)) }
-            } else if (!state.synchronized || state.error != null) {
+            } else if (!state.synchronized || state.error != null || entry?.destination?.hasRoute<Market>() == true || entry?.destination?.hasRoute<Asset>() == true) {
                 TextButton(onClick = game::refresh, enabled = !state.busy) { Text(stringResource(R.string.game_refresh)) }
             }
             NavHost(nav, startDestination = start, modifier = Modifier.weight(1f)) {
@@ -131,33 +139,13 @@ private fun GameNavigation(
                     }
                 }
                 composable<Market> {
-                    if (gameId != null) GameDataPage(state.revision, { data.market(session, gameId) }) { assets ->
-                        assets.forEach { asset ->
-                            TextButton(onClick = { nav.navigate(Asset(asset.assetId)) }) {
-                                Text("${asset.ticker} · ${asset.priceUsd.toPlainString()} USD")
-                            }
-                        }
+                    if (gameId != null) AssetsScreen(session, gameId, state.revision, data) {
+                        nav.navigate(Asset(it))
                     }
                 }
                 composable<Asset> { entry ->
-                    val assetId = entry.toRoute<Asset>().id
-                    if (gameId != null) GameDataPage(
-                        state.revision,
-                        { data.market(session, gameId).firstOrNull { it.assetId == assetId } to
-                            data.priceHistory(session, gameId, assetId) },
-                    ) { (asset, history) ->
-                        if (asset != null) {
-                            Text(asset.name, style = MaterialTheme.typography.headlineSmall)
-                            Text("${asset.sector} · ${asset.riskLevel} · ${asset.status}")
-                            Text(asset.description)
-                            Text("${asset.priceUsd.toPlainString()} USD")
-                            if (asset.status == "ACTIVE") {
-                                DecimalOrder("Quantity", canMutate, "Buy", "Sell") { amount, second ->
-                                    game.trade(assetId, if (second) TradeSide.SELL else TradeSide.BUY, amount)
-                                }
-                            }
-                            history.asReversed().forEach { Text("Day ${it.day} · ${it.priceUsd.toPlainString()} USD") }
-                        }
+                    state.game?.let { selected ->
+                        SpecificAssetScreen(session, state, selected, entry.toRoute<Asset>().id, data, game::trade)
                     }
                 }
                 composable<Portfolio> {
@@ -237,6 +225,7 @@ private fun GameNavigation(
                             Button(onClick = { nav.navigate(StartGame) }, enabled = state.synchronized && !state.busy && !state.retryPending) {
                                 Text("New game")
                             }
+                            TextButton(onClick = { nav.navigate(Market) }) { Text(stringResource(R.string.game_market)) }
                             TextButton(onClick = { nav.navigate(Profile) }) { Text("Profile") }
                         }
                     }

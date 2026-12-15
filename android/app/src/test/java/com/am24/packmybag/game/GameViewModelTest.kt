@@ -1,6 +1,7 @@
 package com.am24.packmybag.game
 
 import com.am24.packmybag.data.game.GameRepository
+import com.am24.packmybag.data.game.ProgressionAward
 import com.am24.packmybag.data.game.TradeSide
 import com.am24.packmybag.data.network.HttpResponse
 import com.am24.packmybag.domain.AuthException
@@ -26,6 +27,7 @@ class GameViewModelTest {
     private var day: Int? = 1
     private var gameId = "game"
     private val requests = mutableListOf<String>()
+    private val awards = mutableListOf<ProgressionAward>()
     private var onNext: suspend (String) -> HttpResponse = { error("Unexpected Next Day") }
     private var onCreate: suspend () -> HttpResponse = { error("Unexpected create") }
     private var onTrade: suspend (String) -> HttpResponse = { error("Unexpected trade") }
@@ -42,7 +44,7 @@ class GameViewModelTest {
             "trades" -> onTrade(requireNotNull(body))
             else -> error("Unexpected path $path")
         }
-    }, scope = scope)
+    }, scope = scope, onTradeAward = { _, award -> awards += award })
     private val state get() = model.state.value
 
     @After
@@ -134,7 +136,7 @@ class GameViewModelTest {
             }""")
         }
 
-        model.trade("asset", TradeSide.SELL, "0.000001".toBigDecimal())
+        assertTrue(model.trade("game", 1, "asset", TradeSide.SELL, "0.000001".toBigDecimal()))
         assertEquals("LOST", state.result?.status)
         assertTrue("GET games/game/result" in requests)
         assertNull(state.error)
@@ -148,6 +150,59 @@ class GameViewModelTest {
         assertEquals("new-game", state.game?.id)
         assertNull(state.result)
         assertNull(state.report)
+    }
+
+    @Test
+    fun uncertainTradeBlocksDuplicatesAndReplaysOriginalOrderAfterDayChanges() {
+        session.value = "account"
+        val release = CompletableDeferred<Unit>()
+        val posted = mutableListOf<String>()
+        onTrade = { body ->
+            posted += body
+            if (posted.size == 1) {
+                release.await()
+                day = 2
+                throw AuthException(AuthProblem.Connection)
+            }
+            val request = field(body, "clientRequestId").content
+            HttpResponse(200, """{
+                "transactionId":"trade","clientRequestId":"$request","simulationId":"game",
+                "assetId":"asset","side":"BUY","quantity":"1.000000","unitPriceUsd":"1.00",
+                "grossAmountUsd":"1.00","feeUsd":"0.00","gameDay":1,"realizedPnlUsd":null,
+                "executedAt":"2026-12-15T10:00:00Z","progression":{
+                    "newlyUnlockedAchievements":[],"gainedXp":1,"previousLevel":1,"level":1,"totalXp":1
+                }
+            }""")
+        }
+
+        assertTrue(model.trade("game", 1, "asset", TradeSide.BUY, "1.000000".toBigDecimal()))
+        assertFalse(model.trade("game", 1, "asset", TradeSide.BUY, "1.000000".toBigDecimal()))
+        release.complete(Unit)
+        assertTrue(state.retryPending)
+        assertEquals(2, state.game?.currentDay)
+        val revision = state.revision
+        model.retryMutation()
+        assertEquals(listOf(posted.first(), posted.first()), posted)
+        assertEquals(1, awards.single().gainedXp)
+        assertEquals(2, state.portfolio?.currentDay)
+        assertTrue(state.revision > revision)
+        assertFalse(state.retryPending)
+        assertFalse(model.trade("game", 1, "asset", TradeSide.BUY, "1.000000".toBigDecimal()))
+    }
+
+    @Test
+    fun rejectedStaleTradeReloadsDayAndRequiresNewOrder() {
+        session.value = "account"
+        onTrade = {
+            day = 2
+            HttpResponse(409, """{"code":"STALE_DAY"}""")
+        }
+        assertTrue(model.trade("game", 1, "asset", TradeSide.BUY, "1.000000".toBigDecimal()))
+        assertEquals("STALE_DAY", state.error)
+        assertEquals(2, state.game?.currentDay)
+        assertFalse(state.retryPending)
+        model.retryMutation()
+        assertEquals(1, requests.count { it == "POST trades" })
     }
 
     @Test

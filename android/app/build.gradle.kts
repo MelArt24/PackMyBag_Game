@@ -79,6 +79,7 @@ dependencies {
 
     // Jetpack Compose Integration of Navigation
     implementation(libs.androidx.navigation.compose)
+    implementation("com.patrykandpatrick.vico:compose:2.4.3")
 
     // JSON serialization library, works with the Kotlin serialization plugin.
     implementation(libs.kotlinx.serialization.json)

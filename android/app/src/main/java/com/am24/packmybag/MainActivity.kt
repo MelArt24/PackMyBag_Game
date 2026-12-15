@@ -41,6 +41,7 @@ class MainActivity : ComponentActivity() {
                     authRepository.authenticatedSessionId,
                     GameRepository(dependencies.api.http, authRepository),
                     onGameChanged = { progressionViewModel.refresh(it, afterMutation = true) },
+                    onTradeAward = progressionViewModel::recordTradeAward,
                 )
             }
         }

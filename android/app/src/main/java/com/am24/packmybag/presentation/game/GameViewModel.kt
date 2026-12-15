@@ -39,6 +39,7 @@ internal class GameViewModel(
     val repository: GameRepository,
     private val onGameChanged: (String) -> Unit = {},
     scope: CoroutineScope? = null,
+    private val onTradeAward: (String, ProgressionAward) -> Unit = { _, _ -> },
 ) : ViewModel() {
     private val workScope = scope ?: viewModelScope
     private val mutableState = MutableStateFlow(GameUiState())
@@ -84,7 +85,7 @@ internal class GameViewModel(
             val report = repository.nextDay(id, game.id, request)
             ensureSession(id)
             update {
-                if (report.completedDay <= it.lastReportedDay) it
+                if (it.game?.id != report.gameId || report.completedDay <= it.lastReportedDay) it
                 else it.copy(
                     report = report,
                     result = report.gameResult ?: it.result,
@@ -96,10 +97,19 @@ internal class GameViewModel(
         operation
     }
 
-    fun trade(assetId: String, side: TradeSide, quantity: BigDecimal) = mutate { game ->
-        val request = TradeRequest(newId(), game.id, assetId, side, quantity, game.currentDay)
-        val operation: suspend (String) -> Unit = { id -> repository.trade(id, request) }
-        operation
+    fun trade(gameId: String, expectedDay: Int, assetId: String, side: TradeSide, quantity: BigDecimal): Boolean {
+        val current = state.value
+        val game = current.game ?: return false
+        if (current.sessionId != session.value || !current.canMutate || game.status != "ACTIVE" ||
+            game.id != gameId || game.currentDay != expectedDay
+        ) return false
+        val request = TradeRequest(newId(), gameId, assetId, side, quantity, expectedDay)
+        submit { id ->
+            val execution = repository.trade(id, request)
+            ensureSession(id)
+            execution.progression?.let { onTradeAward(id, it) }
+        }
+        return true
     }
 
     fun invest(offerId: String, amount: BigDecimal) = mutate { game ->
@@ -162,8 +172,7 @@ internal class GameViewModel(
 
     private fun adopt(game: Game) {
         if (state.value.game?.id != game.id) {
-            pending = null
-            update { it.copy(report = null, latestNews = null, lastReportedDay = 0, retryPending = false) }
+            update { it.copy(report = null, latestNews = null, lastReportedDay = 0) }
         }
         update { it.copy(game = game, result = null, portfolio = null, synchronized = false) }
     }

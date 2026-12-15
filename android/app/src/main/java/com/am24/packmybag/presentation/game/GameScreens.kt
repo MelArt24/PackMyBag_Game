@@ -6,7 +6,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.am24.packmybag.R
 import com.am24.packmybag.data.game.GameApiException
 import com.am24.packmybag.domain.AuthException
 import java.math.BigDecimal
@@ -32,9 +34,9 @@ internal fun <T : Any> GameDataPage(revision: Int, load: suspend () -> T, conten
             coroutineContext.ensureActive()
             value = loaded
         } catch (failure: GameApiException) {
-            error = failure.code ?: "Could not load game data."
+            error = failure.code ?: ""
         } catch (_: AuthException) {
-            error = "Could not load game data."
+            error = ""
         }
     }
     GamePage {
@@ -43,8 +45,12 @@ internal fun <T : Any> GameDataPage(revision: Int, load: suspend () -> T, conten
         when {
             data != null -> content(data)
             problem != null -> {
-                Text(problem)
-                Button(onClick = { attempt++ }) { Text("Retry") }
+                Text(when (problem) {
+                    "STALE_GAME_STATE" -> stringResource(R.string.game_stale_state)
+                    "" -> stringResource(R.string.market_load_failed)
+                    else -> problem
+                })
+                Button(onClick = { attempt++ }) { Text(stringResource(R.string.market_retry)) }
             }
             else -> CircularProgressIndicator()
         }
