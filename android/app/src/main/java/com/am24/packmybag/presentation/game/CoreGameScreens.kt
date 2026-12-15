@@ -135,7 +135,11 @@ internal fun HomeScreen(
         } else {
             Text(stringResource(R.string.game_no_news))
         }
-        TextButton(onClick = onVentures) { Text(stringResource(R.string.game_ventures), color = lightBlue) }
+        OutlinedButton(
+            onClick = onVentures,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            shape = gameShape,
+        ) { Text(stringResource(R.string.game_ventures), color = lightBlue) }
     }
 }
 
