@@ -25,6 +25,7 @@ import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.*
 import androidx.navigation.toRoute
 import com.am24.packmybag.R
+import com.am24.packmybag.audio.GameAudioManager
 import com.am24.packmybag.domain.SessionStatus
 import com.am24.packmybag.presentation.MilestonesScreen
 import com.am24.packmybag.presentation.ProfileScreen
@@ -52,7 +53,12 @@ import kotlinx.serialization.Serializable
 @Serializable private data object Result
 
 @Composable
-internal fun PackMyBagApp(auth: AuthViewModel, game: GameViewModel, progression: ProgressionViewModel) {
+internal fun PackMyBagApp(
+    auth: AuthViewModel,
+    game: GameViewModel,
+    progression: ProgressionViewModel,
+    audio: GameAudioManager,
+) {
     val session by auth.session.collectAsStateWithLifecycle()
     val authState by auth.ui.collectAsStateWithLifecycle()
     val gameSession by game.session.collectAsStateWithLifecycle()
@@ -69,7 +75,7 @@ internal fun PackMyBagApp(auth: AuthViewModel, game: GameViewModel, progression:
                 val account = progressionState.takeIf { it.sessionId == id } ?: ProgressionUiState()
                 Box(Modifier.fillMaxSize()) {
                     key(current.game?.id, current.showResult) {
-                        GameNavigation(game, current, id, account, { progression.refresh(id) }, authState, auth::signOut)
+                        GameNavigation(game, current, id, account, { progression.refresh(id) }, authState, auth::signOut, audio)
                     }
                     if (current.report == null && !authState.busy) {
                         AchievementNotificationHost(
@@ -104,6 +110,7 @@ private fun GameNavigation(
     refreshProgression: () -> Unit,
     auth: AuthUiState,
     signOut: () -> Unit,
+    audio: GameAudioManager,
 ) {
     val nav = rememberNavController()
     val entry by nav.currentBackStackEntryAsState()
@@ -260,7 +267,14 @@ private fun GameNavigation(
                             onRefreshProgression = refreshProgression,
                         )
                     }
-                    composable<Settings> { SettingsScreen(onNavigateBack = { nav.popBackStack() }) }
+                    composable<Settings> {
+                        val soundEffectsEnabled by audio.enabled.collectAsStateWithLifecycle()
+                        SettingsScreen(
+                            soundEffectsEnabled = soundEffectsEnabled,
+                            onSoundEffectsChange = audio::setEnabled,
+                            onNavigateBack = { nav.popBackStack() },
+                        )
+                    }
                     composable<Result> {
                         val result = state.result
                         val selected = state.game

@@ -1,5 +1,6 @@
 package com.am24.packmybag
 
+import android.media.AudioManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -42,6 +43,7 @@ class MainActivity : ComponentActivity() {
                     GameRepository(dependencies.api.http, authRepository),
                     onGameChanged = { progressionViewModel.refresh(it, afterMutation = true) },
                     onOperationAward = progressionViewModel::recordOperationAward,
+                    playSounds = dependencies.gameAudio::play,
                 )
             }
         }
@@ -50,9 +52,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
+        volumeControlStream = AudioManager.STREAM_MUSIC
+        lifecycle.addObserver(dependencies.gameAudio)
         setContent {
             PackMyBagTheme {
-                PackMyBagApp(authViewModel, gameViewModel, progressionViewModel)
+                PackMyBagApp(authViewModel, gameViewModel, progressionViewModel, dependencies.gameAudio)
             }
         }
     }

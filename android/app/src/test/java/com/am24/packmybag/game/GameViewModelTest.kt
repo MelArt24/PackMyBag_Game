@@ -1,6 +1,7 @@
 package com.am24.packmybag.game
 
 import com.am24.packmybag.R
+import com.am24.packmybag.audio.GameSound
 import com.am24.packmybag.data.game.GameRepository
 import com.am24.packmybag.data.game.ProgressionAward
 import com.am24.packmybag.data.game.TradeSide
@@ -32,6 +33,7 @@ class GameViewModelTest {
     private var lockedCapital = "0.00"
     private val requests = mutableListOf<String>()
     private val awards = mutableListOf<ProgressionAward>()
+    private val sounds = mutableListOf<List<GameSound>>()
     private var onNext: suspend (String) -> HttpResponse = { error("Unexpected Next Day") }
     private var onCreate: suspend () -> HttpResponse = { error("Unexpected create") }
     private var onTrade: suspend (String) -> HttpResponse = { error("Unexpected trade") }
@@ -51,7 +53,7 @@ class GameViewModelTest {
             "trades" -> onTrade(requireNotNull(body))
             else -> error("Unexpected path $path")
         }
-    }, scope = scope, onOperationAward = { _, award -> awards += award })
+    }, scope = scope, onOperationAward = { _, award -> awards += award }, playSounds = { sounds += it })
     private val state get() = model.state.value
 
     @After
@@ -69,7 +71,7 @@ class GameViewModelTest {
                 day = 2
                 throw AuthException(AuthProblem.Connection)
             }
-            HttpResponse(200, report(body))
+            HttpResponse(200, report(body, extraFields = ""","equityChangeUsd":"25.00""""))
         }
 
         model.nextDay()
@@ -80,6 +82,7 @@ class GameViewModelTest {
         assertTrue(state.retryPending)
         assertEquals(2, state.game?.currentDay)
         assertNull(state.report)
+        assertTrue(sounds.isEmpty())
 
         val revision = state.revision
         model.nextDay()
@@ -97,6 +100,8 @@ class GameViewModelTest {
         assertNull(state.report)
         assertTrue(state.canMutate)
         assertEquals(2, posted.size)
+        model.refresh()
+        assertEquals(listOf(listOf(GameSound.Positive)), sounds)
     }
 
     @Test
@@ -231,6 +236,7 @@ class GameViewModelTest {
         model.retryMutation()
         assertEquals(listOf(posted.first(), posted.first()), posted)
         assertEquals(1, awards.single().gainedXp)
+        assertEquals(listOf(listOf(GameSound.Transaction)), sounds)
         assertEquals(2, state.portfolio?.currentDay)
         assertTrue(state.revision > revision)
         assertFalse(state.retryPending)
@@ -250,6 +256,7 @@ class GameViewModelTest {
         assertFalse(state.retryPending)
         model.retryMutation()
         assertEquals(1, requests.count { it == "POST trades" })
+        assertTrue(sounds.isEmpty())
     }
 
     @Test
@@ -289,12 +296,14 @@ class GameViewModelTest {
         assertTrue(state.retryPending)
         assertEquals(14, state.game?.currentDay)
         assertTrue(awards.isEmpty())
+        assertTrue(sounds.isEmpty())
 
         model.retryMutation()
         assertEquals(listOf(posted.first(), posted.first()), posted)
         assertEquals(13, field(posted.first(), "expectedDay").int)
         assertEquals("250.00", field(posted.first(), "amountUsd").content)
         assertEquals("VENTURE_CAPITALIST", awards.single().newlyUnlockedAchievements.single().code)
+        assertEquals(listOf(listOf(GameSound.Transaction, GameSound.Achievement)), sounds)
         assertEquals(14, state.portfolio?.currentDay)
         assertEquals("250.00".toBigDecimal(), state.portfolio?.lockedCapitalUsd)
         assertTrue(state.revision > revision)

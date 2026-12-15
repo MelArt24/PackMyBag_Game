@@ -2,6 +2,10 @@ package com.am24.packmybag.presentation.game
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.am24.packmybag.audio.GameSound
+import com.am24.packmybag.audio.OperationSound
+import com.am24.packmybag.audio.hasNewAchievements
+import com.am24.packmybag.audio.sound
 import com.am24.packmybag.data.game.*
 import com.am24.packmybag.domain.AuthException
 import com.am24.packmybag.domain.AuthProblem
@@ -43,6 +47,7 @@ internal class GameViewModel(
     private val onGameChanged: (String) -> Unit = {},
     scope: CoroutineScope? = null,
     private val onOperationAward: (String, ProgressionAward) -> Unit = { _, _ -> },
+    private val playSounds: (List<GameSound>) -> Unit = {},
 ) : ViewModel() {
     private val workScope = scope ?: viewModelScope
     private val mutableState = MutableStateFlow(GameUiState())
@@ -76,6 +81,7 @@ internal class GameViewModel(
                 ensureSession(id)
                 adopt(created)
                 created.progression?.let { onOperationAward(id, it) }
+                if (created.progression.hasNewAchievements) playSounds(listOf(GameSound.Achievement))
             }
             val syncError = synchronize(id)
             onGameChanged(id)
@@ -85,18 +91,22 @@ internal class GameViewModel(
 
     fun nextDay() = mutate { game ->
         val request = NextDayRequest(newId(), game.currentDay)
+        val audio = OperationSound(playSounds)
         val operation: suspend (String) -> Unit = { id ->
             val report = repository.nextDay(id, game.id, request)
             ensureSession(id)
             report.progression?.let { onOperationAward(id, it) }
-            update {
-                if (it.game?.id != report.gameId || report.completedDay <= it.lastReportedDay) it
-                else it.copy(
-                    report = report,
-                    result = report.gameResult ?: it.result,
-                    latestNews = if (report.event != null) report else it.latestNews,
-                    lastReportedDay = report.completedDay,
-                )
+            val current = state.value
+            if (current.game?.id == report.gameId && report.completedDay > current.lastReportedDay) {
+                update {
+                    it.copy(
+                        report = report,
+                        result = report.gameResult ?: it.result,
+                        latestNews = if (report.event != null) report else it.latestNews,
+                        lastReportedDay = report.completedDay,
+                    )
+                }
+                audio.confirm(report.sound())
             }
         }
         operation
@@ -109,10 +119,15 @@ internal class GameViewModel(
             game.id != gameId || game.currentDay != expectedDay
         ) return false
         val request = TradeRequest(newId(), gameId, assetId, side, quantity, expectedDay)
+        val audio = OperationSound(playSounds)
         submit { id ->
             val execution = repository.trade(id, request)
             ensureSession(id)
             execution.progression?.let { onOperationAward(id, it) }
+            audio.confirm(
+                GameSound.Transaction,
+                GameSound.Achievement.takeIf { execution.progression.hasNewAchievements },
+            )
         }
         return true
     }
@@ -125,10 +140,15 @@ internal class GameViewModel(
             !amount.isAllowedInvestment(game.cashBalanceUsd)
         ) return false
         val request = InvestRequest(newId(), offerId, expectedDay, amount.setScale(2))
+        val audio = OperationSound(playSounds)
         submit { id ->
             val receipt = repository.invest(id, gameId, request)
             ensureSession(id)
             receipt.progression?.let { onOperationAward(id, it) }
+            audio.confirm(
+                GameSound.Transaction,
+                GameSound.Achievement.takeIf { receipt.progression.hasNewAchievements },
+            )
         }
         return true
     }
