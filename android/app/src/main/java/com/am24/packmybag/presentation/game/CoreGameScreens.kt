@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import com.am24.packmybag.ui.theme.darkBlue
 import com.am24.packmybag.ui.theme.lightBlue
 import androidx.compose.ui.platform.LocalConfiguration
@@ -172,7 +173,12 @@ internal fun DailyReportDialog(report: DailyReport, finished: Boolean, onContinu
                 val achievements = report.progression?.newlyUnlockedAchievements.orEmpty()
                 if (achievements.isNotEmpty()) {
                     Text(stringResource(R.string.game_achievements_unlocked), style = MaterialTheme.typography.titleMedium)
-                    achievements.forEach { Text(it.name) }
+                    achievements.forEach {
+                        Text(
+                            text = it.name,
+                            color = Color.White
+                        )
+                    }
                 }
             }
         },

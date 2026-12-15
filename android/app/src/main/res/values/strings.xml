@@ -183,6 +183,10 @@
     <string name="venture_invalid_amount">Enter a valid investment amount with up to two decimal places.</string>
     <string name="venture_expiry">Offer expires</string>
     <string name="venture_last_entry">Last day to invest</string>
+    <string name="venture_odds_values">%1$s &#183; &#215;%2$s</string>
+    <string name="venture_current_offer">Available startup</string>
+    <string name="venture_outcomes">Chance and payout</string>
+    <string name="venture_principal">Invested</string>
     <string name="venture_odds">%1$s · %2$s chance · ×%3$s payout</string>
     <string name="venture_invest">Invest</string>
     <string name="venture_invest_in">Invest in %1$s</string>

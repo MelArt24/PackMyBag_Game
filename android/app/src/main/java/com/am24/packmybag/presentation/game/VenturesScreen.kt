@@ -1,23 +1,35 @@
 ﻿package com.am24.packmybag.presentation.game
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.am24.packmybag.R
 import com.am24.packmybag.presentation.elements.GameAction
+import com.am24.packmybag.presentation.elements.GameIcon
 import com.am24.packmybag.presentation.elements.GameSection
+import com.am24.packmybag.presentation.elements.gameDivider
 import com.am24.packmybag.presentation.elements.gameShape
 import com.am24.packmybag.presentation.elements.gameSurface
 import com.am24.packmybag.data.game.*
+import com.am24.packmybag.ui.theme.CodaFontFamily
+import com.am24.packmybag.ui.theme.buttonGreen
+import com.am24.packmybag.ui.theme.buttonRed
+import com.am24.packmybag.ui.theme.darkBlue
+import com.am24.packmybag.ui.theme.lightBlue
 import java.math.BigDecimal
 import java.text.DecimalFormatSymbols
 
@@ -25,8 +37,11 @@ import java.text.DecimalFormatSymbols
 internal fun VenturesScreen(model: VenturesViewModel, state: GameUiState) {
     RunReadPage(model, state.revision, R.string.game_ventures) { overview ->
         val activeGame = state.game?.status == "ACTIVE" && state.result == null
-        GameMetric(R.string.game_locked_capital, usd(overview.active.fold(BigDecimal.ZERO) { sum, it -> sum + it.amountUsd }))
-        GameMetric(R.string.game_cash, usd(overview.cashBalanceUsd))
+        val locked = overview.active.fold(BigDecimal.ZERO) { sum, receipt -> sum + receipt.amountUsd }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            VentureStat(R.string.game_cash, usd(overview.cashBalanceUsd), Modifier.weight(1f))
+            VentureStat(R.string.game_locked_capital, usd(locked), Modifier.weight(1f), accent = lightBlue)
+        }
 
         if (activeGame) {
             val offer = overview.offer
@@ -38,35 +53,60 @@ internal fun VenturesScreen(model: VenturesViewModel, state: GameUiState) {
                 OfferPanel(
                     offer, terms, overview, state.canMutate && current, state.revision,
                 ) { input -> model.invest(state.revision, overview.currentDay, offer.offerId, input) }
-            } else Text(stringResource(R.string.venture_unavailable))
+            } else {
+                VentureNote(R.drawable.ic_stocks, stringResource(R.string.venture_unavailable))
+            }
 
-            overview.categories.filter { it.firstDay > overview.currentDay }.sortedBy { it.firstDay }.forEach {
-                Text(stringResource(R.string.venture_locked_stage, ventureLabel(it.category), it.firstDay))
+            val upcoming = overview.categories.filter { it.firstDay > overview.currentDay }.sortedBy { it.firstDay }
+            if (upcoming.isNotEmpty()) {
+                VentureNote(
+                    R.drawable.ic_achievement_lock,
+                    upcoming.map { terms ->
+                        stringResource(R.string.venture_locked_stage, ventureLabel(terms.category), terms.firstDay)
+                    }.joinToString("\n"),
+                )
             }
         }
 
+        HorizontalDivider(color = gameDivider)
         GameSection(stringResource(R.string.venture_active))
-        if (overview.active.isEmpty()) Text(stringResource(R.string.venture_no_active))
+        if (overview.active.isEmpty()) {
+            VentureNote(R.drawable.ic_achievement_time, stringResource(R.string.venture_no_active))
+        }
         overview.active.forEach { investment ->
             GamePanel {
-                InvestmentHeader(investment)
+                InvestmentHeader(investment, usd(investment.amountUsd))
                 val duration = investment.maturityDay - investment.investedDay + 1
                 val elapsed = (overview.currentDay - investment.investedDay).coerceIn(0, duration)
                 if (activeGame) {
-                    LinearProgressIndicator(progress = { elapsed.toFloat() / duration }, modifier = Modifier.fillMaxWidth())
-                    Text(stringResource(R.string.venture_progress, elapsed, duration))
-                } else Text(stringResource(R.string.venture_unsettled))
+                    Text(stringResource(R.string.venture_progress, elapsed, duration),
+                        style = MaterialTheme.typography.bodySmall)
+                    LinearProgressIndicator(
+                        progress = { elapsed.toFloat() / duration },
+                        modifier = Modifier.fillMaxWidth(),
+                        color = lightBlue,
+                    )
+                } else {
+                    Text(stringResource(R.string.venture_unsettled), style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
 
+        HorizontalDivider(color = gameDivider)
         GameSection(stringResource(R.string.venture_history))
-        if (overview.completed.isEmpty()) Text(stringResource(R.string.venture_no_history))
+        if (overview.completed.isEmpty()) {
+            VentureNote(R.drawable.ic_achievement_check, stringResource(R.string.venture_no_history))
+        }
         overview.completed.sortedByDescending { it.investment.maturityDay }.forEach { result ->
+            val pnl = result.payoutUsd - result.investment.amountUsd
             GamePanel {
-                InvestmentHeader(result.investment)
-                GameMetric(R.string.venture_outcome, ventureLabel(result.outcome))
-                GameMetric(R.string.game_payout, usd(result.payoutUsd))
-                GameMetric(R.string.venture_pnl, usd(result.payoutUsd - result.investment.amountUsd))
+                InvestmentHeader(result.investment, usd(result.investment.amountUsd))
+                HorizontalDivider(color = gameDivider)
+                VentureBadge(ventureLabel(result.outcome), changeColor(pnl))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    VentureStat(R.string.game_payout, usd(result.payoutUsd), Modifier.weight(1f))
+                    VentureStat(R.string.venture_pnl, signedUsd(pnl), Modifier.weight(1f), changeColor(pnl))
+                }
             }
         }
     }
@@ -83,21 +123,54 @@ private fun OfferPanel(
 ) {
     val restriction = overview.investmentRestriction(offer)
     var showDialog by rememberSaveable(offer.offerId, revision) { mutableStateOf(false) }
-    GamePanel {
-        Text(offer.name, style = MaterialTheme.typography.titleMedium)
-        GameMetric(R.string.venture_category, ventureLabel(offer.category))
-        GameMetric(R.string.game_duration, stringResource(R.string.game_days, terms.durationDays))
-        GameMetric(R.string.venture_expiry, stringResource(R.string.game_event_day, offer.availableUntilDay))
+    Column(
+        Modifier.fillMaxWidth()
+            .background(Brush.verticalGradient(listOf(darkBlue, gameSurface)), gameShape)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            GameIcon(R.drawable.ic_stocks, lightBlue)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(stringResource(R.string.venture_current_offer), style = MaterialTheme.typography.labelMedium, color = lightBlue)
+                GameSection(offer.name)
+            }
+        }
+        VentureBadge(ventureLabel(offer.category), lightBlue)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            VentureStat(R.string.game_duration, stringResource(R.string.game_days, terms.durationDays), Modifier.weight(1f))
+            VentureStat(R.string.venture_expiry, stringResource(R.string.game_event_day, offer.availableUntilDay), Modifier.weight(1f))
+        }
         if (offer.lastInvestmentDay < offer.availableUntilDay) {
-            GameMetric(R.string.venture_last_entry, stringResource(R.string.game_event_day, offer.lastInvestmentDay))
+            VentureStat(R.string.venture_last_entry, stringResource(R.string.game_event_day, offer.lastInvestmentDay))
         }
+        HorizontalDivider(color = gameDivider)
+        Text(stringResource(R.string.venture_outcomes), style = MaterialTheme.typography.titleSmall)
         terms.outcomes().forEach { (label, odds) ->
-            Text(stringResource(
-                R.string.venture_odds, stringResource(label), percent(odds.probability.movePointRight(2)),
-                odds.payoutMultiplier.stripTrailingZeros().toPlainString(),
-            ))
+            val accent = outcomeColor(label)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(label), Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        stringResource(
+                            R.string.venture_odds_values,
+                            percent(odds.probability.movePointRight(2)),
+                            odds.payoutMultiplier.stripTrailingZeros().toPlainString(),
+                        ),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = accent,
+                    )
+                }
+                LinearProgressIndicator(
+                    progress = { odds.probability.toFloat().coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth(),
+                    color = accent,
+                    trackColor = accent.copy(alpha = 0.15f),
+                    drawStopIndicator = {},
+                )
+            }
         }
-        restriction?.let { Text(stringResource(it)) }
+        restriction?.let { Text(stringResource(it), style = MaterialTheme.typography.bodySmall) }
         GameAction(R.string.venture_invest, { showDialog = true }, enabled && restriction == null)
     }
     if (showDialog && restriction == null) {
@@ -145,9 +218,12 @@ private fun StartupInvestmentDialog(
                 terms.outcomes().forEach { (label, odds) ->
                     val payout = amount?.let(odds::payout)
                     val dash = stringResource(R.string.trade_no_estimate)
-                    Text(stringResource(label), style = MaterialTheme.typography.titleSmall)
-                    GameMetric(R.string.game_payout, payout?.let { usd(it) } ?: dash)
-                    GameMetric(R.string.venture_pnl, payout?.let { usd(it - amount) } ?: dash)
+                    HorizontalDivider(color = gameDivider)
+                    VentureBadge(stringResource(label), outcomeColor(label))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        VentureStat(R.string.game_payout, payout?.let { usd(it) } ?: dash, Modifier.weight(1f))
+                        VentureStat(R.string.venture_pnl, payout?.let { signedUsd(it - amount) } ?: dash, Modifier.weight(1f))
+                    }
                 }
             }
         },
@@ -163,11 +239,59 @@ private fun StartupInvestmentDialog(
 }
 
 @Composable
-private fun InvestmentHeader(investment: InvestmentReceipt) {
-    Text(investment.name, style = MaterialTheme.typography.titleMedium)
-    GameMetric(R.string.venture_category, ventureLabel(investment.category))
-    GameMetric(R.string.venture_amount, usd(investment.amountUsd))
+private fun InvestmentHeader(investment: InvestmentReceipt, amount: String) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(investment.name, style = MaterialTheme.typography.titleMedium)
+            Text(ventureLabel(investment.category), color = lightBlue, style = MaterialTheme.typography.labelMedium)
+        }
+        VentureStat(R.string.venture_principal, amount, alignment = Alignment.End)
+    }
     GameMetric(R.string.venture_maturity, stringResource(R.string.game_event_day, investment.maturityDay))
+}
+
+@Composable
+private fun VentureStat(
+    label: Int,
+    value: String,
+    modifier: Modifier = Modifier,
+    accent: Color = MaterialTheme.colorScheme.onSurface,
+    alignment: Alignment.Horizontal = Alignment.Start,
+) {
+    Column(modifier, horizontalAlignment = alignment, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(stringResource(label), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, fontFamily = CodaFontFamily, style = MaterialTheme.typography.titleMedium, color = accent)
+    }
+}
+
+@Composable
+private fun VentureBadge(text: String, accent: Color) {
+    Text(
+        text,
+        Modifier.background(accent.copy(alpha = 0.12f), RoundedCornerShape(8.dp))
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        style = MaterialTheme.typography.labelMedium,
+        color = accent,
+    )
+}
+
+@Composable
+private fun VentureNote(icon: Int, message: String) {
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        GameIcon(icon, lightBlue)
+        Text(message, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+private fun outcomeColor(label: Int): Color = when (label) {
+    R.string.venture_success -> buttonGreen
+    R.string.venture_failure -> buttonRed
+    else -> Color(0xFFE8C76A)
 }
 
 @Composable
