@@ -6,101 +6,64 @@ import kotlin.test.assertFailsWith
 
 class TradeCalculationsTest {
     @Test
-    fun `accepts whole and fractional multiples and exact trailing zeros`() {
-        assertEquals("2.000000000000", validateQuantity("2".toBigDecimal(), "1".toBigDecimal()).toPlainString())
-        assertEquals("0.375000000000", validateQuantity(
-            "0.3750000000000".toBigDecimal(), "0.125".toBigDecimal(),
-        ).toPlainString())
+    fun `normalizes fractional shares without rounding away significant digits`() {
+        assertEquals("0.000001", normalizeTradeQuantity("0.0000010".toBigDecimal()).toPlainString())
+        for (q in listOf("0", "-1")) fails(TradeFailure.INVALID_QUANTITY) { normalizeTradeQuantity(q.toBigDecimal()) }
+        fails(TradeFailure.UNSUPPORTED_PRECISION) { normalizeTradeQuantity("0.0000001".toBigDecimal()) }
+        fails(TradeFailure.NUMERIC_OVERFLOW) { normalizeTradeQuantity("1E22".toBigDecimal()) }
     }
 
     @Test
-    fun `rejects invalid quantities and steps without rounding`() {
-        fails(TradeFailure.INVALID_QUANTITY) { amounts("0", "1") }
-        fails(TradeFailure.INVALID_QUANTITY) { amounts("-1", "1") }
-        fails(TradeFailure.INVALID_QUANTITY_STEP) { amounts("1", "1", "0") }
-        fails(TradeFailure.QUANTITY_STEP_MISMATCH) { amounts("0.3", "1", "0.2") }
-        fails(TradeFailure.UNSUPPORTED_PRECISION) { amounts("1.0000000000001", "1") }
-        fails(TradeFailure.UNSUPPORTED_PRECISION) { amounts("1E-2147483647", "1") }
-        fails(TradeFailure.UNSUPPORTED_PRECISION) { amounts("1", "1", "0.0000000000001") }
+    fun `price and gross round half up before minimum and commission checks`() {
+        val buy = trade(TradeSide.BUY, "0.5", "1.985")
+        assertEquals("1.99", buy.amounts.unitPriceUsd.toPlainString())
+        assertEquals("1.00", buy.amounts.grossAmountUsd.toPlainString())
+        assertEquals("0.00", buy.amounts.feeUsd.toPlainString())
+        assertEquals(null, buy.amounts.realizedPnlUsd)
+        fails(TradeFailure.MINIMUM_BUY_AMOUNT) { trade(TradeSide.BUY, "0.5", "1.98") }
+        for (p in listOf("0.004", "-1", "0")) fails(TradeFailure.INVALID_PRICE) { trade(TradeSide.BUY, "1", p) }
     }
 
     @Test
-    fun `rounds execution price before gross and rounds cent ties up`() {
-        val trade = amounts("1", "1.00499999995")
-        assertEquals("1.0050000000".toBigDecimal(), trade.unitPriceUsd)
-        assertEquals("1.01".toBigDecimal(), trade.grossAmountUsd)
-        assertEquals("0.00".toBigDecimal(), trade.feeUsd)
-        assertEquals("1.00".toBigDecimal(), amounts("1", "1.00499999994").grossAmountUsd)
+    fun `debit includes half cent fee rounded up and updates weighted cost`() {
+        val first = trade(TradeSide.BUY, "1", "2", "2.01")
+        assertEquals("0.00", first.cashBalanceUsd.toPlainString())
+        assertEquals("2.01000000", first.averageCostUsd.toPlainString())
+        val next = trade(TradeSide.BUY, "2", "2", "4.01", "1", "2.01")
+        assertEquals("2.00666667", next.averageCostUsd.toPlainString())
+        fails(TradeFailure.INSUFFICIENT_CASH) { trade(TradeSide.BUY, "1", "2", "2") }
     }
 
     @Test
-    fun `rejects invalid prices and trades below half a cent`() {
-        fails(TradeFailure.INVALID_PRICE) { amounts("1", "-1") }
-        fails(TradeFailure.INVALID_PRICE) { amounts("1", "0") }
-        fails(TradeFailure.INVALID_PRICE) { amounts("1", "0.00000000004") }
-        fails(TradeFailure.ZERO_GROSS_AMOUNT) { amounts("1", "0.0049999999") }
-        assertEquals("0.01".toBigDecimal(), amounts("1", "0.005").grossAmountUsd)
+    fun `partial sale subtracts commission and rounds loss only after subtracting basis`() {
+        val sale = trade(TradeSide.SELL, "0.5", "4", "0", "1", "3.99")
+        assertEquals("1.99", sale.cashBalanceUsd.toPlainString())
+        assertEquals("-0.01", sale.amounts.realizedPnlUsd.toString())
+        assertEquals("3.99000000", sale.averageCostUsd.toPlainString())
+        assertEquals("0.500000", sale.remainingQuantity.toPlainString())
+        fails(TradeFailure.INSUFFICIENT_HOLDINGS) { trade(TradeSide.SELL, "1", "2", held = "0.999999") }
     }
 
     @Test
-    fun `uses the rounded debit for the first and subsequent acquisition costs`() {
-        val first = trade(TradeSide.BUY, "0.5", "2.01", cash = "3.02")
-        assertEquals("2.01".toBigDecimal(), first.cashBalanceUsd)
-        assertEquals("0.500000000000".toBigDecimal(), first.remainingQuantity)
-        assertEquals("2.0200000000".toBigDecimal(), first.averageCostUsd)
-
-        val second = trade(TradeSide.BUY, "1", "2.005", cash = "2.01", held = "0.5", average = "2.02")
-        assertEquals("0.00".toBigDecimal(), second.cashBalanceUsd)
-        assertEquals("1.500000000000".toBigDecimal(), second.remainingQuantity)
-        assertEquals("2.0133333333".toBigDecimal(), second.averageCostUsd)
+    fun `only full liquidation can have zero cent proceeds`() {
+        val sale = trade(TradeSide.SELL, "0.000001", "1", "0", "0.000001", "10000")
+        assertEquals("0.00", sale.cashBalanceUsd.toPlainString())
+        assertEquals("-0.01", sale.amounts.realizedPnlUsd.toString())
+        assertEquals("0.000000", sale.remainingQuantity.toPlainString())
+        assertEquals("0.00000000", sale.averageCostUsd.toPlainString())
+        fails(TradeFailure.ZERO_GROSS_AMOUNT) { trade(TradeSide.SELL, "0.000001", "1", held = "1") }
+        assertEquals("0.50", trade(TradeSide.SELL, "1", "0.50", "0", "1").cashBalanceUsd.toPlainString())
     }
 
     @Test
-    fun `credits partial and full sells and retains average only while held`() {
-        val partial = trade(TradeSide.SELL, "0.5", "3.01", cash = "0", held = "1.5", average = "2.02")
-        assertEquals("1.51".toBigDecimal(), partial.cashBalanceUsd)
-        assertEquals("1.000000000000".toBigDecimal(), partial.remainingQuantity)
-        assertEquals("2.0200000000".toBigDecimal(), partial.averageCostUsd)
-
-        val full = trade(TradeSide.SELL, "1", "3.01", cash = "1.51", held = "1", average = "2.02")
-        assertEquals("4.52".toBigDecimal(), full.cashBalanceUsd)
-        assertEquals("0.000000000000".toBigDecimal(), full.remainingQuantity)
-        assertEquals("0.0000000000".toBigDecimal(), full.averageCostUsd)
+    fun `checks stored inputs and database capacity before writes`() {
+        val max = "999999999999999999.99"
+        fails(TradeFailure.INVALID_FINANCIAL_STATE) { trade(TradeSide.BUY, "1", "1", "-1") }
+        fails(TradeFailure.NUMERIC_OVERFLOW) { trade(TradeSide.BUY, "2", max) }
+        fails(TradeFailure.NUMERIC_OVERFLOW) { trade(TradeSide.SELL, "1", "1", max, "1") }
+        fails(TradeFailure.NUMERIC_OVERFLOW) { trade(TradeSide.BUY, "1", "1", held = "9999999999999999999999") }
+        fails(TradeFailure.NUMERIC_OVERFLOW) { trade(TradeSide.SELL, "2", "1", "0", "2", max) }
     }
-
-    @Test
-    fun `rejects insufficient cash and holdings`() {
-        fails(TradeFailure.INSUFFICIENT_CASH) { trade(TradeSide.BUY, "1", "1.005", cash = "1.00") }
-        fails(TradeFailure.INSUFFICIENT_HOLDINGS) { trade(TradeSide.SELL, "1", "1", held = "0.99") }
-    }
-
-    @Test
-    fun `enforces database capacities on inputs and calculated results`() {
-        val maxQuantity = "9999999999999999.999999999999"
-        val maxPrice = "99999999999999.9999999999"
-        val maxCash = "999999999999999999.99"
-        assertEquals(maxQuantity.toBigDecimal(), amounts(maxQuantity, "0.0000000001").quantity)
-        assertEquals(maxPrice.toBigDecimal(), amounts("1", maxPrice).unitPriceUsd)
-        assertEquals(maxCash.toBigDecimal(), amounts("100000", "9999999999999.9999999000").grossAmountUsd)
-        fails(TradeFailure.NUMERIC_OVERFLOW) { amounts("10000000000000000", "1") }
-        fails(TradeFailure.NUMERIC_OVERFLOW) { amounts("1", "99999999999999.99999999995") }
-        fails(TradeFailure.NUMERIC_OVERFLOW) { amounts("10000000000", "100000000") }
-        fails(TradeFailure.NUMERIC_OVERFLOW) {
-            trade(TradeSide.BUY, "1", "1", held = maxQuantity)
-        }
-        fails(TradeFailure.NUMERIC_OVERFLOW) {
-            trade(TradeSide.BUY, "0.000000000001", maxPrice)
-        }
-        fails(TradeFailure.NUMERIC_OVERFLOW) {
-            trade(TradeSide.SELL, "1", "0.01", cash = maxCash, held = "1")
-        }
-        fails(TradeFailure.UNSUPPORTED_PRECISION) {
-            trade(TradeSide.BUY, "1", "1", cash = "100.001")
-        }
-    }
-
-    private fun amounts(quantity: String, price: String, step: String = "0.000000000001") =
-        calculateTradeAmounts(quantity.toBigDecimal(), step.toBigDecimal(), price.toBigDecimal())
 
     private fun trade(
         side: TradeSide,
@@ -110,7 +73,7 @@ class TradeCalculationsTest {
         held: String = "0",
         average: String = "0",
     ) = calculateTrade(
-        side, quantity.toBigDecimal(), "0.000000000001".toBigDecimal(), price.toBigDecimal(),
+        side, quantity.toBigDecimal(), price.toBigDecimal(),
         cash.toBigDecimal(), held.toBigDecimal(), average.toBigDecimal(),
     )
 

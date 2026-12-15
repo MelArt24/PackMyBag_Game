@@ -13,6 +13,7 @@ internal data class TradeCommand(
     val assetId: UUID,
     val side: TradeSide,
     val quantity: BigDecimal,
+    val expectedDay: Int,
 )
 
 // response
@@ -26,7 +27,9 @@ internal data class ExecutedTrade(
     val unitPriceUsd: BigDecimal,
     val grossAmountUsd: BigDecimal,
     val feeUsd: BigDecimal,
+    val realizedPnlUsd: BigDecimal?,
     val executedAt: Instant,
+    val gameDay: Int,
 )
 
 internal data class TradeExecution(val trade: ExecutedTrade, val replayed: Boolean)
@@ -37,6 +40,7 @@ internal data class TradeAmounts(
     val unitPriceUsd: BigDecimal,
     val grossAmountUsd: BigDecimal,
     val feeUsd: BigDecimal,
+    val realizedPnlUsd: BigDecimal?,
 )
 
 // full result of calculation
@@ -49,8 +53,7 @@ internal data class TradeCalculation(
 
 internal enum class TradeFailure {
     INVALID_QUANTITY,
-    INVALID_QUANTITY_STEP,
-    QUANTITY_STEP_MISMATCH,
+    MINIMUM_BUY_AMOUNT,
     INVALID_PRICE,
     INVALID_FINANCIAL_STATE,
     UNSUPPORTED_PRECISION,
@@ -61,8 +64,8 @@ internal enum class TradeFailure {
     SIMULATION_NOT_FOUND,
     SIMULATION_INACTIVE,
     ASSET_NOT_FOUND,
-    UNSUPPORTED_ASSET,
-    QUOTE_UNAVAILABLE,
+    ASSET_BANKRUPT,
+    STALE_DAY,
     IDEMPOTENCY_CONFLICT,
 }
 

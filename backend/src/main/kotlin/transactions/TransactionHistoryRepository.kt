@@ -19,15 +19,15 @@ internal class TransactionHistoryRepository(private val dataSource: DataSource) 
                 LEFT JOIN LATERAL (
                     SELECT t.id, t.client_request_id, t.simulation_id, t.asset_id, t.side,
                            t.quantity, t.unit_price_usd, t.gross_amount_usd, t.fee_usd,
-                           t.executed_at, a.ticker, a.name
+                           t.game_day, t.realized_pnl_usd, t.executed_at, a.ticker, a.name
                     FROM transactions t
                     JOIN assets a ON a.id = t.asset_id
                     WHERE t.simulation_id = s.id
-                    ORDER BY t.executed_at DESC, t.id DESC
+                    ORDER BY t.game_day DESC, t.executed_at DESC, t.id DESC
                     LIMIT ? OFFSET ?
                 ) page ON TRUE
                 WHERE s.user_id = ? AND s.ended_at IS NULL
-                ORDER BY page.executed_at DESC, page.id DESC
+                ORDER BY page.game_day DESC, page.executed_at DESC, page.id DESC
             """.trimIndent()
             connection.prepareStatement(sql).use { statement ->
                 statement.setInt(1, limit)

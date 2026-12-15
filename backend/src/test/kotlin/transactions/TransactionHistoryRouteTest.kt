@@ -168,7 +168,8 @@ class TransactionHistoryRouteTest {
     private fun trade(id: Long, side: TradeSide) = TransactionHistoryEntry(
         ExecutedTrade(
             UUID(0, id), UUID.randomUUID(), simulation, asset, side,
-            BigDecimal("1.25"), BigDecimal("2E+1"), BigDecimal("25"), BigDecimal.ZERO, executedAt,
+            BigDecimal("1.25"), BigDecimal("2E+1"), BigDecimal("25"), BigDecimal("0.06"),
+            if (side == TradeSide.SELL) BigDecimal("1.00") else null, executedAt, 1,
         ),
         "AAPL", "Apple",
     )
@@ -176,7 +177,8 @@ class TransactionHistoryRouteTest {
     private fun expectedTrade(entry: TransactionHistoryEntry) = """
         {"transactionId":"${entry.trade.transactionId}","clientRequestId":"${entry.trade.clientRequestId}",
          "simulationId":"$simulation","assetId":"$asset","ticker":"AAPL","name":"Apple",
-         "side":"${entry.trade.side}","quantity":"1.250000000000","unitPriceUsd":"20.0000000000",
-         "grossAmountUsd":"25.00","feeUsd":"0.00","executedAt":"2026-12-04T15:00:00.123456Z"}
+         "side":"${entry.trade.side}","quantity":"1.250000","unitPriceUsd":"20.00",
+         "grossAmountUsd":"25.00","feeUsd":"0.06","gameDay":1,
+         "realizedPnlUsd":${if (entry.trade.side == TradeSide.SELL) "\"1.00\"" else "null"},"executedAt":"2026-12-04T15:00:00.123456Z"}
     """.trimIndent()
 }

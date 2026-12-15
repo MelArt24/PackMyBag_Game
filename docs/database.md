@@ -150,9 +150,8 @@ ensure completeness, authorize actions and serialize state changes.
 ## Integration gaps and open decisions
 
 Game creation requires the seeded catalog of 20 assets.
-Legacy catalog queries use removed instrument metadata. Trading inserts omit game_day and realized
-P&L. Portfolio history uses calendar dates and valuation status.
-Transaction history needs game-day ordering and fields. The backend
+Trading writes game_day and realized_pnl_usd. History orders by day, timestamp
+and transaction ID. Portfolio history still uses calendar dates and valuation status. The backend
 implements Basic Next Day and report replay. Existing game databases
 using the snapshot foreign key need [migration 003](../database/migrations/003_basic_next_day.sql)
 once before deployment. Fresh schemas already include it. Basic reports
@@ -160,8 +159,7 @@ require no portfolio snapshot. Full resolution must write real valuations
 atomically with reports. Events, startups, progression and Day 60 resolution
 remain pending.
 
-The existing SQL gross check uses PostgreSQL numeric rounding. Align
-server rounding for fees, WAC, payouts, residual sales and valuations
-before enabling writes. Event weights, startup template reuse and the
+Trading uses HALF_UP to match PostgreSQL numeric rounding. Rounding for
+startup payouts and portfolio valuations remains open. Event weights, startup template reuse and the
 extended report JSON contract remain open. Balance values are provisional.
 Revisit SQL amount checks if the configured limits change.

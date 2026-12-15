@@ -28,7 +28,8 @@ use the simulator model.
 | POST | [`/games/{gameId}/next-day`](#61-next-day) | Bearer access token | Implemented through Day 59 |
 | GET | [`/games/{gameId}/market`](#62-market) | Bearer access token | Implemented |
 | GET | [`/games/{gameId}/market/{assetId}/history`](#63-price-history) | Bearer access token | Implemented |
-| GET | [`/transactions`](#132-list-transactions) | Bearer access token | Implemented, needs adaptation |
+| POST | [`/trades`](#131-execute-trade) | Bearer access token | Implemented |
+| GET | [`/transactions`](#132-list-transactions) | Bearer access token | Implemented |
 | GET | [`/profile`](#151-get-profile) | Bearer access token | Implemented, needs adaptation |
 | GET | [`/achievements`](#152-list-achievements) | Bearer access token | Implemented, needs adaptation |
 | GET | [`/`](#9-development-endpoints) | None | Development |
@@ -37,11 +38,10 @@ use the simulator model.
 ### Game data integration
 
 Game creation uses fixed capital and initializes a separate market.
-Transaction history uses execution timestamps and
-needs game days. Profile and achievements still reflect simulator progression.
+Profile and achievements still reflect simulator progression.
 The [GDD](GDD.md) defines the intended behavior.
 
-Trading, portfolio and startup operations are
+Portfolio and startup operations are
 unavailable. Their game contracts are pending.
 
 ## 3. Common Request and Response Models
@@ -402,7 +402,49 @@ production health checks.
 - [Database Design](database.md)
 - [Backend setup and tests](../backend/README.md)
 
-## 13. Transaction History
+## 13. Trading and Transaction History
+
+### 13.1 Execute Trade
+
+`POST /trades` requires a Bearer access token and exactly these JSON fields.
+
+```json
+{
+  "clientRequestId": "33333333-3333-4333-8333-333333333333",
+  "simulationId": "11111111-1111-4111-8111-111111111111",
+  "assetId": "44444444-4444-4444-8444-444444444444",
+  "side": "SELL",
+  "quantity": "0.125",
+  "expectedDay": 3
+}
+```
+
+IDs are UUID strings. Use the game ID as `simulationId`. Supply `BUY` or
+`SELL`, an integer day from 1 through 60 and a positive unsigned decimal
+string fitting NUMERIC(28,6). Extra trailing zeros are accepted. The server
+uses the active asset price in this run. Gross is rounded to cents before
+the $1 BUY minimum and the 0.25% fee on either side. Only full liquidation
+may round to zero gross. Positive sales below $1 are allowed.
+
+201 returns the execution shown in section 13.2 without ticker or name.
+`gameDay` is the accepted day. `realizedPnlUsd` is null for BUY and signed
+net proceeds minus sold cost basis for SELL. A matching retry returns
+200 with the same record even after day advancement or completion.
+Both successes use `Cache-Control: no-store`. Request IDs are scoped to
+a simulation. Asset, side, numeric quantity and expected day must match.
+
+Validation errors contain `error` and `code` strings.
+
+| Status | Codes or response |
+|---|---|
+| 400 | `INVALID_REQUEST`, `INVALID_QUANTITY`, `UNSUPPORTED_PRECISION` |
+| 401 | Bearer challenge |
+| 404 | `SIMULATION_NOT_FOUND` (including another owner), `ASSET_NOT_FOUND` |
+| 409 | `SIMULATION_INACTIVE`, `STALE_DAY`, `IDEMPOTENCY_CONFLICT` |
+| 422 | `ASSET_BANKRUPT`, `MINIMUM_BUY_AMOUNT`, `ZERO_GROSS_AMOUNT`, `INSUFFICIENT_CASH`, `INSUFFICIENT_HOLDINGS`, `NUMERIC_OVERFLOW` |
+| 500 | Standard server error response |
+
+### 13.2 List Transactions
 
 The endpoint uses a Bearer access token and has no request body. The
 backend selects the active simulation for the user identified by the token.
@@ -416,11 +458,9 @@ use `Cache-Control: no-store`.
 | 404 | `{"error":"Active simulation not found"}` |
 | 500 | Standard server error response |
 
-Quantity, unit price and USD amounts are decimal strings with 12, 10
+Quantity, unit price and USD amounts are decimal strings with 6, 2
 and 2 fractional digits respectively. IDs are UUID strings. Execution
 timestamps use UTC ISO 8601.
-
-### 13.2 List Transactions
 
 `GET /transactions` is implemented.
 
@@ -428,7 +468,7 @@ timestamps use UTC ISO 8601.
 integer `limit` and `offset`, and a `transactions` array. Each item contains
 the stored execution fields
 (`transactionId`, `clientRequestId`, `simulationId`, `assetId`, `side`,
-`quantity`, `unitPriceUsd`, `grossAmountUsd`, `feeUsd`, `executedAt`) and
+`quantity`, `unitPriceUsd`, `grossAmountUsd`, `feeUsd`, `gameDay`, `realizedPnlUsd`, `executedAt`) and
 the associated catalog `ticker` and `name`. Metadata is current catalog
 data. Trades remain visible after an asset becomes inactive or a position is
 fully sold.
@@ -437,7 +477,7 @@ The default limit is 20 and the accepted range is 1–100. The default
 offset is 0 and the accepted range is 0–2147483647. Query values must be
 single unsigned decimal integers within their ranges. Invalid pagination
 returns 400 with `{"error":"Invalid pagination","code":"INVALID_PAGINATION"}`.
-Rows are ordered by `executed_at DESC, id DESC` before applying the offset
+Rows are ordered by `game_day DESC, executed_at DESC, id DESC` before applying the offset
 and limit. An offset past the end returns an empty array. Each response
 reflects one database snapshot. New trades can shift later pages between
 requests, and large offsets can be slower because PostgreSQL skips rows
@@ -457,10 +497,12 @@ before returning the page.
       "ticker": "AAPL",
       "name": "Apple Inc.",
       "side": "SELL",
-      "quantity": "0.125000000000",
-      "unitPriceUsd": "200.0000000000",
+      "quantity": "0.125000",
+      "unitPriceUsd": "200.00",
       "grossAmountUsd": "25.00",
-      "feeUsd": "0.00",
+      "feeUsd": "0.06",
+      "gameDay": 3,
+      "realizedPnlUsd": "12.44",
       "executedAt": "2026-12-04T15:00:00.123456Z"
     }
   ]
@@ -480,7 +522,7 @@ before returning the page.
 
 With seeded data, verify that only the authenticated user's active run
 appears, including fully sold positions and inactive assets. Check ordering
-by descending transaction ID for equal timestamps.
+by descending transaction ID for equal days and timestamps.
 
 ## 15. Profile and Progression
 

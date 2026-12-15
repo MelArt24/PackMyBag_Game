@@ -10,7 +10,6 @@ import java.util.UUID
 
 internal class TradingService(
     private val repository: TradingRepository,
-    private val currentPrice: TradingTransaction.(UUID, UUID) -> BigDecimal?,
     private val clock: Clock = Clock.systemUTC(),
     private val onCommitted: suspend (UUID) -> Unit = {},
 ) {
@@ -26,23 +25,22 @@ internal class TradingService(
             if (simulation == null || simulation.userId != userId) fail(TradeFailure.SIMULATION_NOT_FOUND)
 
             findExecution(command.simulationId, command.clientRequestId)?.let { original ->
-                if (original.assetId != command.assetId || original.side != command.side ||
+                if (original.gameDay != command.expectedDay ||
+                    original.assetId != command.assetId || original.side != command.side ||
                     original.quantity.compareTo(command.quantity) != 0
                 ) fail(TradeFailure.IDEMPOTENCY_CONFLICT)
                 return@inTransaction TradeExecution(original, replayed = true)
             }
 
             if (!simulation.active) fail(TradeFailure.SIMULATION_INACTIVE)
-            val asset = findTradeAsset(command.assetId) ?: fail(TradeFailure.ASSET_NOT_FOUND)
-            if (asset.typeCode != "STOCK") fail(TradeFailure.UNSUPPORTED_ASSET)
-
-            val quantity = validateQuantity(command.quantity, asset.quantityStep)
+            if (simulation.day != command.expectedDay) fail(TradeFailure.STALE_DAY)
+            val asset = findTradeAsset(command.simulationId, command.assetId) ?: fail(TradeFailure.ASSET_NOT_FOUND)
+            if (!asset.active) fail(TradeFailure.ASSET_BANKRUPT)
             val holding = findHolding(command.simulationId, command.assetId)
 
             val executedAt = clock.instant().truncatedTo(ChronoUnit.MICROS)
-            val price = currentPrice(command.simulationId, command.assetId) ?: fail(TradeFailure.QUOTE_UNAVAILABLE)
             val calculation = calculateTrade(
-                command.side, quantity, asset.quantityStep, price, simulation.cashBalanceUsd,
+                command.side, command.quantity, asset.priceUsd, simulation.cashBalanceUsd,
                 holding?.quantity ?: BigDecimal.ZERO, holding?.averageCostUsd ?: BigDecimal.ZERO,
             )
             updateCash(command.simulationId, calculation.cashBalanceUsd)

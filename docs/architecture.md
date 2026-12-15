@@ -8,8 +8,8 @@ HTTP requests and session storage. Ktor routes authenticate requests and
 delegate work to services and repositories backed by PostgreSQL over JDBC.
 
 [Routing.kt](../backend/src/main/kotlin/Routing.kt) registers authentication,
-game creation and lookup, Basic Next Day, market reads, transaction history, profile and achievements.
-Trading and portfolio handlers remain in the source tree but are not registered.
+game creation and lookup, Basic Next Day, market reads, trading, transaction history, profile and achievements.
+Portfolio handlers remain unregistered.
 See the [API reference](api.md) for availability and adaptation notes.
 
 ### Authentication
@@ -78,6 +78,24 @@ the engine adds both trend rates, volatility and the supplied effect
 floors at $0.01 and rounds once to cents with HALF_UP. Bankrupt assets
 stay at zero regardless of modifiers.
 
+### Trading
+
+TradingService and Basic Next Day share Connection.lockSimulation, which
+locks the simulation_runs row with SELECT FOR UPDATE. Within a READ COMMITTED
+transaction, ownership is checked before reading a stored execution. Its
+game_day records the validated expectedDay, so matching retries can return
+the original result after a day change or archival. New requests check the
+locked day and status before reading game_asset_states by run and asset.
+If Next Day committed first, an old-day trade cannot use the new price.
+
+TradeCalculations uses GameConfig and BigDecimal. HALF_UP rounds price,
+gross and the fee on rounded gross to cents. BUY divides prior position
+cost plus gross and fee by the new share balance, rounding WAC to eight
+places. SELL preserves WAC on partial sales and rounds net proceeds minus
+the unrounded sold basis to cents. TradingRepository writes cash, upserts
+or deletes the holding and inserts the execution in one transaction.
+A failure rolls back all three writes. Trading does not advance time.
+
 ## Planned game architecture
 
 The [GDD](GDD.md) defines game rules and priorities. The following decisions
@@ -96,13 +114,6 @@ guide implementation. The full turn cycle is still pending.
   and portfolio snapshots use game days. No background job advances a run.
 
 ### Concurrent actions and retries
-
-Trading and Next Day acquire the same simulation-level lock. A trade
-checks the active run, expected day, asset status, amount and available cash
-or holdings against the server's current game price. Cash, holdings and the
-execution record change atomically. Replaying a `client_request_id` must
-not execute the trade again. Buys update weighted average cost and partial
-sales preserve it.
 
 The planned full Next Day transition commits in one PostgreSQL transaction.
 This includes market changes, events, payouts, portfolio valuation,

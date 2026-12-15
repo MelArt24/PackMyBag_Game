@@ -1,7 +1,6 @@
 package com.am24.portfolio
 
 import com.am24.trading.MONEY_SCALE
-import com.am24.trading.PRICE_SCALE
 import java.math.BigDecimal
 import java.math.RoundingMode.HALF_UP
 import java.time.Instant
@@ -28,7 +27,7 @@ internal fun calculatePortfolio(
 }
 
 private fun valueHolding(position: PortfolioPosition, currentPrice: BigDecimal?): PortfolioHolding {
-    val price = currentPrice?.setScale(PRICE_SCALE, HALF_UP)?.takeIf { it.signum() > 0 }
+    val price = currentPrice?.setScale(LEGACY_PRICE_SCALE, HALF_UP)?.takeIf { it.signum() > 0 }
     val costBasis = position.quantity.multiply(position.averageCostUsd).setScale(MONEY_SCALE, HALF_UP)
     val marketValue = price?.let { position.quantity.multiply(it).setScale(MONEY_SCALE, HALF_UP) }
     val pnl = marketValue?.subtract(costBasis)

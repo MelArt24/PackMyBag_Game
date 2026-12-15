@@ -1,6 +1,5 @@
 package com.am24.trading
 
-import com.am24.assets.findActiveAsset
 import com.am24.simulation.lockSimulation
 import kotlinx.coroutines.ensureActive
 import java.math.BigDecimal
@@ -37,12 +36,23 @@ internal class TradingRepository(private val dataSource: DataSource) {
     }
 }
 
+internal data class TradeAsset(val priceUsd: BigDecimal, val active: Boolean)
 internal data class TradeHolding(val quantity: BigDecimal, val averageCostUsd: BigDecimal)
 
 internal class TradingTransaction(private val connection: Connection) {
     fun lockSimulation(id: UUID) = connection.lockSimulation(id)
 
-    fun findTradeAsset(id: UUID) = connection.findActiveAsset(id, lockForTrade = true)
+    fun findTradeAsset(simulationId: UUID, assetId: UUID): TradeAsset? {
+        val sql = "SELECT price_usd, status FROM game_asset_states WHERE simulation_id = ? AND asset_id = ?"
+        return connection.prepareStatement(sql).use { statement ->
+            statement.setObject(1, simulationId)
+            statement.setObject(2, assetId)
+            statement.executeQuery().use { rows ->
+                if (!rows.next()) return null
+                TradeAsset(rows.getBigDecimal("price_usd"), rows.getString("status") == "ACTIVE")
+            }
+        }
+    }
 
     fun findExecution(simulationId: UUID, requestId: UUID): ExecutedTrade? {
         val sql = """
@@ -107,8 +117,8 @@ internal class TradingTransaction(private val connection: Connection) {
     fun insertExecution(command: TradeCommand, amounts: TradeAmounts, executedAt: Instant): ExecutedTrade {
         val sql = """
             INSERT INTO transactions (simulation_id, asset_id, client_request_id, side,
-                quantity, unit_price_usd, gross_amount_usd, fee_usd, executed_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                quantity, unit_price_usd, gross_amount_usd, fee_usd, executed_at, game_day, realized_pnl_usd)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             RETURNING $executionColumns
         """.trimIndent()
         return connection.prepareStatement(sql).use { statement ->
@@ -121,6 +131,8 @@ internal class TradingTransaction(private val connection: Connection) {
             statement.setBigDecimal(7, amounts.grossAmountUsd)
             statement.setBigDecimal(8, amounts.feeUsd)
             statement.setObject(9, executedAt.atOffset(UTC))
+            statement.setInt(10, command.expectedDay)
+            statement.setBigDecimal(11, amounts.realizedPnlUsd)
             statement.executeQuery().use { rows ->
                 check(rows.next()) { "Expected one inserted execution" }
                 rows.readExecution()
@@ -130,7 +142,7 @@ internal class TradingTransaction(private val connection: Connection) {
 }
 
 private const val executionColumns =
-    "id, client_request_id, simulation_id, asset_id, side, quantity, unit_price_usd, gross_amount_usd, fee_usd, executed_at"
+    "id, client_request_id, simulation_id, asset_id, side, quantity, unit_price_usd, gross_amount_usd, fee_usd, executed_at, game_day, realized_pnl_usd"
 
 internal fun ResultSet.readExecution() = ExecutedTrade(
     transactionId = getObject("id", UUID::class.java),
@@ -141,6 +153,8 @@ internal fun ResultSet.readExecution() = ExecutedTrade(
     quantity = getBigDecimal("quantity"),
     unitPriceUsd = getBigDecimal("unit_price_usd"),
     grossAmountUsd = getBigDecimal("gross_amount_usd"),
+    gameDay = getInt("game_day"),
+    realizedPnlUsd = getBigDecimal("realized_pnl_usd"),
     feeUsd = getBigDecimal("fee_usd"),
     executedAt = getObject("executed_at", OffsetDateTime::class.java).toInstant(),
 )

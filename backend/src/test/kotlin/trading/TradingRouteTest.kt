@@ -42,7 +42,7 @@ class TradingRouteTest {
     fun `BUY and SELL return the persisted transaction with exact decimal strings`() = testApplication {
         setup { user, command ->
             assertEquals(owner, user)
-            assertEquals(TradeCommand(request, simulation, asset, command.side, BigDecimal("0.125000000000")), command)
+            assertEquals(TradeCommand(request, simulation, asset, command.side, BigDecimal("0.125000"), 1), command)
             TradeExecution(persisted(command.side), replayed = false)
         }
 
@@ -65,7 +65,7 @@ class TradingRouteTest {
         }
 
         val created = client.trade()
-        val replay = client.trade(body(quantity = "\"0.1250000000000\""))
+        val replay = client.trade(body(quantity = "\"0.1250000\""))
         assertEquals(HttpStatusCode.Created, created.status)
         assertEquals(HttpStatusCode.OK, replay.status)
         assertEquals("no-store", replay.headers[HttpHeaders.CacheControl])
@@ -83,6 +83,10 @@ class TradingRouteTest {
             body().replace(request.toString(), "1-2-3-4-5"),
             body().replace(simulation.toString(), "invalid"),
             body().replace(asset.toString(), "invalid"),
+            body().substringBeforeLast(",") + "}",
+            body().dropLast(2) + "0}",
+            body().dropLast(2) + "61}",
+            body().dropLast(2) + "\"1\"}",
             body(side = "buy"), body(side = "LIMIT"),
             body().dropLast(1) + ",\"userId\":\"$owner\"}",
             body().dropLast(1) + ",\"unitPriceUsd\":\"1.00\"}",
@@ -107,7 +111,7 @@ class TradingRouteTest {
             assertEquals(HttpStatusCode.BadRequest, response.status, quantity)
             assertError("INVALID_QUANTITY", response.bodyAsText())
         }
-        for (quantity in listOf("1.0000000000001", "0.0000000000001", "10000000000000000")) {
+        for (quantity in listOf("1.0000001", "0.0000001", "10000000000000000000000")) {
             val response = client.trade(body(quantity = "\"$quantity\""))
             assertEquals(HttpStatusCode.BadRequest, response.status, quantity)
             assertError("UNSUPPORTED_PRECISION", response.bodyAsText())
@@ -128,16 +132,13 @@ class TradingRouteTest {
     fun `maps business failures to documented statuses and codes`() = testApplication {
         val cases = mapOf(
             HttpStatusCode.BadRequest to listOf(
-                TradeFailure.INVALID_QUANTITY, TradeFailure.UNSUPPORTED_PRECISION, TradeFailure.QUANTITY_STEP_MISMATCH,
+                TradeFailure.INVALID_QUANTITY, TradeFailure.UNSUPPORTED_PRECISION,
             ),
             HttpStatusCode.NotFound to listOf(TradeFailure.SIMULATION_NOT_FOUND, TradeFailure.ASSET_NOT_FOUND),
-            HttpStatusCode.Conflict to listOf(TradeFailure.SIMULATION_INACTIVE, TradeFailure.IDEMPOTENCY_CONFLICT),
+            HttpStatusCode.Conflict to listOf(TradeFailure.STALE_DAY, TradeFailure.SIMULATION_INACTIVE, TradeFailure.IDEMPOTENCY_CONFLICT),
             HttpStatusCode.UnprocessableEntity to listOf(
-                TradeFailure.UNSUPPORTED_ASSET, TradeFailure.ZERO_GROSS_AMOUNT, TradeFailure.NUMERIC_OVERFLOW,
+                TradeFailure.MINIMUM_BUY_AMOUNT, TradeFailure.ASSET_BANKRUPT, TradeFailure.ZERO_GROSS_AMOUNT, TradeFailure.NUMERIC_OVERFLOW,
                 TradeFailure.INSUFFICIENT_CASH, TradeFailure.INSUFFICIENT_HOLDINGS,
-            ),
-            HttpStatusCode.ServiceUnavailable to listOf(
-                TradeFailure.QUOTE_UNAVAILABLE,
             ),
         )
         val failures = cases.values.flatten().associateBy { UUID.randomUUID() }
@@ -167,11 +168,9 @@ class TradingRouteTest {
     fun `unexpected and internal input failures return generic server errors`() = testApplication {
         val failures = listOf<() -> Unit>(
             { throw SQLException("Private database details") },
-            { throw TradeValidationException(TradeFailure.INVALID_QUANTITY_STEP) },
             { throw TradeValidationException(TradeFailure.INVALID_PRICE) },
             { throw TradeValidationException(TradeFailure.INVALID_FINANCIAL_STATE) },
-            { validateQuantity(BigDecimal.ONE, BigDecimal("0.0000000000001")) },
-            { calculateTradeAmounts(BigDecimal.ONE, BigDecimal.ONE, BigDecimal("100000000000000")) },
+            { calculateTrade(TradeSide.BUY, BigDecimal.ONE, BigDecimal("1E18"), BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.ZERO) },
         ).associateBy { UUID.randomUUID() }
         setup { _, command ->
             failures.getValue(command.clientRequestId)()
@@ -211,19 +210,20 @@ class TradingRouteTest {
     }
 
     private fun body(side: String = "BUY", quantity: String = "\"0.125\"") =
-        """{"clientRequestId":"$request","simulationId":"$simulation","assetId":"$asset","side":"$side","quantity":$quantity}"""
+        """{"clientRequestId":"$request","simulationId":"$simulation","assetId":"$asset","side":"$side","quantity":$quantity,"expectedDay":1}"""
 
     private fun persisted(side: TradeSide) = ExecutedTrade(
         transaction, request, simulation, asset, side, BigDecimal("0.125"), BigDecimal("200.01"),
-        BigDecimal("25.00"), BigDecimal.ZERO, executedAt,
+        BigDecimal("25.00"), BigDecimal("0.06"), if (side == TradeSide.SELL) BigDecimal("2.10") else null, executedAt, 1,
     )
 
     private fun expectedResponse(side: TradeSide) = Json.parseToJsonElement(
         """
         {
           "transactionId":"$transaction", "clientRequestId":"$request", "simulationId":"$simulation",
-          "assetId":"$asset", "side":"$side", "quantity":"0.125000000000", "unitPriceUsd":"200.0100000000",
-          "grossAmountUsd":"25.00", "feeUsd":"0.00", "executedAt":"$executedAt"
+          "assetId":"$asset", "side":"$side", "quantity":"0.125000", "unitPriceUsd":"200.01",
+          "grossAmountUsd":"25.00", "feeUsd":"0.06", "gameDay":1,
+          "realizedPnlUsd":${if (side == TradeSide.SELL) "\"2.10\"" else "null"}, "executedAt":"$executedAt"
         }
         """.trimIndent(),
     )
