@@ -36,7 +36,6 @@ import com.am24.packmybag.ui.theme.CodaFontFamily
 import com.am24.packmybag.ui.theme.PackMyBagTheme
 import com.am24.packmybag.ui.theme.lightBlue
 import java.text.NumberFormat
-import java.util.Locale
 
 @Composable
 internal fun ProfileScreen(

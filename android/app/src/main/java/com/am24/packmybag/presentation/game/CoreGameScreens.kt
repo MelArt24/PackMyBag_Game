@@ -1,5 +1,6 @@
 ﻿package com.am24.packmybag.presentation.game
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -7,6 +8,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Brush
+import com.am24.packmybag.ui.theme.darkBlue
 import com.am24.packmybag.ui.theme.lightBlue
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
@@ -35,17 +38,38 @@ private const val gameDays = 60
 
 @Composable
 internal fun StartGameScreen(enabled: Boolean, onStart: () -> Unit, onProfile: () -> Unit) {
-    GamePage {
-        GameTitle(stringResource(R.string.start_game))
-        GamePanel {
-            GameMetric(R.string.game_starting_capital, usd(startingCapital))
-            GameMetric(R.string.game_victory_target, usd(victoryTarget))
-            GameMetric(R.string.game_duration, stringResource(R.string.game_days, gameDays))
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val viewportHeight = maxHeight
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                .heightIn(min = viewportHeight).padding(24.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(darkBlue, gameSurface)), gameShape)
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                GameIcon(R.drawable.ic_stocks, lightBlue, Modifier.size(48.dp))
+                GameTitle(stringResource(R.string.game_start_title))
+                GameValue(R.string.game_victory_target, usd(victoryTarget))
+            }
+            Column(Modifier.padding(vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                GameMetric(R.string.game_starting_capital, usd(startingCapital))
+                GameMetric(R.string.game_duration, stringResource(R.string.game_days, gameDays))
+                HorizontalDivider(color = gameDivider)
+                Text(stringResource(R.string.game_start_rules))
+                Text(
+                    stringResource(R.string.game_end_rules, usd(victoryTarget), gameDays, usd(defeatThreshold)),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                GameAction(R.string.start_game, onStart, enabled)
+                TextButton(onClick = onProfile) { Text(stringResource(R.string.game_profile), color = lightBlue) }
+            }
         }
-        Text(stringResource(R.string.game_start_rules))
-        Text(stringResource(R.string.game_end_rules, usd(victoryTarget), gameDays, usd(defeatThreshold)))
-        GameAction(R.string.start_game, onStart, enabled)
-        TextButton(onClick = onProfile) { Text(stringResource(R.string.game_profile)) }
     }
 }
 

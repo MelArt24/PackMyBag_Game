@@ -203,4 +203,6 @@
     <string name="venture_pnl">Profit or loss</string>
     <string name="navigation_main">Home</string>
     <string name="navigation_milestones">Milestones</string>
+    <string name="game_start_title">Grow your portfolio</string>
+    <string name="achievement_details_close">Close</string>
 </resources>

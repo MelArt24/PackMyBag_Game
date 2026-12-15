@@ -3,6 +3,7 @@ package com.am24.packmybag.navigation
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -10,6 +11,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.navigation.NavDestination
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -90,6 +94,7 @@ private fun Loading() {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { DollarLoadingIndicator() }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun GameNavigation(
     game: GameViewModel,
@@ -149,12 +154,11 @@ private fun GameNavigation(
                 }
                 Text(message, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error)
             }
-            val canGoBack = nav.previousBackStackEntry != null && destination?.hasRoute<Settings>() == false
-            val showRefresh = !state.synchronized || state.error != null || destination?.let {
-                it.hasRoute<Market>() || it.hasRoute<Asset>() || it.hasRoute<Portfolio>() ||
-                    it.hasRoute<Ventures>() || it.hasRoute<Transactions>()
+            val canGoBack = nav.previousBackStackEntry != null && destination?.let {
+                !it.hasRoute<Settings>() && !it.hasRoute<Market>() && !it.hasRoute<Portfolio>() &&
+                    !it.hasRoute<Milestones>() && !it.hasRoute<Profile>()
             } == true
-            if (canGoBack || state.retryPending || showRefresh) {
+            if (canGoBack || state.retryPending) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (canGoBack) {
                         TextButton(onClick = { nav.popBackStack() }) {
@@ -167,94 +171,111 @@ private fun GameNavigation(
                         TextButton(onClick = game::retryMutation, enabled = !state.busy) {
                             Text(stringResource(R.string.game_retry_request))
                         }
-                    } else if (showRefresh) {
-                        TextButton(onClick = game::refresh, enabled = !state.busy) {
-                            Text(stringResource(R.string.game_refresh))
-                        }
                     }
                 }
             }
-            NavHost(nav, startDestination = start, modifier = Modifier.weight(1f)) {
-                composable<StartGame> {
-                    StartGameScreen(state.canStart, game::create, { nav.navigate(Profile) })
-                }
-                composable<Home> {
-                    HomeScreen(
-                        state = state,
-                        onNextDay = game::nextDay,
-                        onPortfolio = { nav.navigate(Portfolio) },
-                        onAsset = { nav.navigate(Asset(it)) },
-                        onVentures = { nav.navigate(Ventures) },
-                    )
-                }
-                composable<Market> {
-                    if (gameId != null) AssetsScreen(session, gameId, state.revision, data) {
-                        nav.navigate(Asset(it))
+            var pulling by remember { mutableStateOf(false) }
+            LaunchedEffect(state.busy) {
+                if (!state.busy) pulling = false
+            }
+            val canRefresh = !state.busy && !state.retryPending && state.report == null &&
+                destination?.hasRoute<Settings>() == false
+            fun refresh(): Boolean {
+                if (!canRefresh) return false
+                pulling = true
+                game.refresh()
+                return true
+            }
+            val refreshLabel = stringResource(R.string.game_refresh)
+            PullToRefreshBox(
+                isRefreshing = pulling && state.busy,
+                onRefresh = { refresh() },
+                modifier = Modifier.weight(1f).fillMaxWidth().semantics {
+                    if (canRefresh) customActions = listOf(CustomAccessibilityAction(refreshLabel, ::refresh))
+                },
+            ) {
+                NavHost(nav, startDestination = start, modifier = Modifier.fillMaxSize()) {
+                    composable<StartGame> {
+                        StartGameScreen(state.canStart, game::create, { nav.navigate(Profile) })
                     }
-                }
-                composable<Asset> { entry ->
-                    state.game?.let { selected ->
-                        SpecificAssetScreen(session, state, selected, entry.toRoute<Asset>().id, data, game::trade)
-                    }
-                }
-                composable<Portfolio> { entry ->
-                    if (gameId != null) {
-                        val model = remember(entry) {
-                            ViewModelProvider(entry, viewModelFactory {
-                                initializer { PortfolioViewModel(game, session, gameId) }
-                            })[PortfolioViewModel::class.java]
-                        }
-                        PortfolioScreen(model, state.revision, { nav.navigate(Asset(it)) }) {
-                            nav.navigate(Transactions)
-                        }
-                    }
-                }
-                composable<Ventures> { entry ->
-                    if (gameId != null) {
-                        val model = remember(entry) {
-                            ViewModelProvider(entry, viewModelFactory {
-                                initializer { VenturesViewModel(game, session, gameId) }
-                            })[VenturesViewModel::class.java]
-                        }
-                        VenturesScreen(model, state)
-                    }
-                }
-                composable<Transactions> {
-                    if (gameId != null) TransactionsScreen(state.revision) { offset ->
-                        data.transactions(session, gameId, offset = offset)
-                    }
-                }
-                composable<Milestones> {
-                    MilestonesScreen(
-                        latestAccount,
-                        onRefresh = refreshProgression,
-                    )
-                }
-                composable<Profile> {
-                    ProfileScreen(
-                        onNavigateToSettings = { nav.navigate(Settings) },
-                        onNavigateToMilestones = { nav.navigate(Milestones) },
-                        onExit = signOut,
-                        authState = latestAuth,
-                        progression = latestAccount,
-                        onRefreshProgression = refreshProgression,
-                    )
-                }
-                composable<Settings> { SettingsScreen(onNavigateBack = { nav.popBackStack() }) }
-                composable<Result> {
-                    val result = state.result
-                    val selected = state.game
-                    if (result != null && selected != null) {
-                        GameResultScreen(
-                            result = result,
-                            maxDays = selected.maxDays,
-                            canPlayAgain = state.canStart,
-                            onPlayAgain = { nav.navigate(StartGame) },
+                    composable<Home> {
+                        HomeScreen(
+                            state = state,
+                            onNextDay = game::nextDay,
                             onPortfolio = { nav.navigate(Portfolio) },
-                            onMarket = { nav.navigate(Market) },
+                            onAsset = { nav.navigate(Asset(it)) },
                             onVentures = { nav.navigate(Ventures) },
-                            onProfile = { nav.navigate(Profile) },
                         )
+                    }
+                    composable<Market> {
+                        if (gameId != null) AssetsScreen(session, gameId, state.revision, data) {
+                            nav.navigate(Asset(it))
+                        }
+                    }
+                    composable<Asset> { entry ->
+                        state.game?.let { selected ->
+                            SpecificAssetScreen(session, state, selected, entry.toRoute<Asset>().id, data, game::trade)
+                        }
+                    }
+                    composable<Portfolio> { entry ->
+                        if (gameId != null) {
+                            val model = remember(entry) {
+                                ViewModelProvider(entry, viewModelFactory {
+                                    initializer { PortfolioViewModel(game, session, gameId) }
+                                })[PortfolioViewModel::class.java]
+                            }
+                            PortfolioScreen(model, state.revision, { nav.navigate(Asset(it)) }) {
+                                nav.navigate(Transactions)
+                            }
+                        }
+                    }
+                    composable<Ventures> { entry ->
+                        if (gameId != null) {
+                            val model = remember(entry) {
+                                ViewModelProvider(entry, viewModelFactory {
+                                    initializer { VenturesViewModel(game, session, gameId) }
+                                })[VenturesViewModel::class.java]
+                            }
+                            VenturesScreen(model, state)
+                        }
+                    }
+                    composable<Transactions> {
+                        if (gameId != null) TransactionsScreen(state.revision) { offset ->
+                            data.transactions(session, gameId, offset = offset)
+                        }
+                    }
+                    composable<Milestones> {
+                        MilestonesScreen(
+                            latestAccount,
+                            onRefresh = refreshProgression,
+                        )
+                    }
+                    composable<Profile> {
+                        ProfileScreen(
+                            onNavigateToSettings = { nav.navigate(Settings) },
+                            onNavigateToMilestones = { nav.navigate(Milestones) },
+                            onExit = signOut,
+                            authState = latestAuth,
+                            progression = latestAccount,
+                            onRefreshProgression = refreshProgression,
+                        )
+                    }
+                    composable<Settings> { SettingsScreen(onNavigateBack = { nav.popBackStack() }) }
+                    composable<Result> {
+                        val result = state.result
+                        val selected = state.game
+                        if (result != null && selected != null) {
+                            GameResultScreen(
+                                result = result,
+                                maxDays = selected.maxDays,
+                                canPlayAgain = state.canStart,
+                                onPlayAgain = { nav.navigate(StartGame) },
+                                onPortfolio = { nav.navigate(Portfolio) },
+                                onMarket = { nav.navigate(Market) },
+                                onVentures = { nav.navigate(Ventures) },
+                                onProfile = { nav.navigate(Profile) },
+                            )
+                        }
                     }
                 }
             }

@@ -26,6 +26,7 @@ import com.am24.packmybag.presentation.elements.gameShape
 import com.am24.packmybag.presentation.elements.gameSurface
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlin.time.Duration.Companion.milliseconds
 
 @DrawableRes
 internal fun achievementIcon(key: String): Int = when (key) {
@@ -58,9 +59,6 @@ internal fun ProgressionStatus(loading: Boolean, problem: ProgressionProblem?, o
     if (problem != null) {
         Text(stringResource(problem.message()), color = MaterialTheme.colorScheme.error)
     }
-    TextButton(onClick = onRetry, enabled = !loading) {
-        Text(stringResource(if (problem == null) R.string.progression_refresh else R.string.progression_retry))
-    }
 }
 
 @Composable
@@ -77,7 +75,7 @@ internal fun AchievementNotificationHost(
         LaunchedEffect(lifecycle) {
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 visible = true
-                delay(3_000)
+                delay(3_000.milliseconds)
                 dismiss(banner)
                 awaitCancellation()
             }
@@ -103,7 +101,7 @@ internal fun AchievementNotificationHost(
                             style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
                         )
                         if (achievement != null) {
-                            Text(achievement.description, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                            Text(achievement.description, color = Color.White, maxLines = 3, overflow = TextOverflow.Ellipsis)
                             Text(stringResource(R.string.achievement_xp, achievement.xpReward), color = accent)
                         }
                     }
