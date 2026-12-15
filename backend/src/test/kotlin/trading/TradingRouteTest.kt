@@ -5,6 +5,7 @@ import com.am24.configureSecurity
 import com.am24.configureSerialization
 import com.am24.configureStatusPages
 import com.am24.login.testSigningConfig
+import com.am24.progression.ProgressionAward
 import io.ktor.client.HttpClient
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.post
@@ -61,7 +62,7 @@ class TradingRouteTest {
             val replayed = original != null
             if (replayed) assertEquals(original, command)
             original = command
-            TradeExecution(persisted(command.side), replayed)
+            TradeExecution(persisted(command.side), replayed, ProgressionAward(emptyList(), 0, 2, 2, 120))
         }
 
         val created = client.trade()
@@ -69,7 +70,9 @@ class TradingRouteTest {
         assertEquals(HttpStatusCode.Created, created.status)
         assertEquals(HttpStatusCode.OK, replay.status)
         assertEquals("no-store", replay.headers[HttpHeaders.CacheControl])
-        assertEquals(expectedResponse(TradeSide.BUY), Json.parseToJsonElement(replay.bodyAsText()))
+        val data = Json.parseToJsonElement(replay.bodyAsText()).jsonObject
+        assertEquals(expectedResponse(TradeSide.BUY).jsonObject, data - "progression")
+        assertEquals(120, data.getValue("progression").jsonObject.getValue("totalXp").jsonPrimitive.content.toInt())
         assertEquals(created.bodyAsText(), replay.bodyAsText())
     }
 

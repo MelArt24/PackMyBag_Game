@@ -2,9 +2,12 @@ package com.am24.ventures
 
 import com.am24.game.config.*
 import com.am24.simulation.*
+import com.am24.progression.ProgressionAward
 import io.ktor.server.auth.authenticate
 import io.ktor.server.request.receiveText
 import io.ktor.server.routing.*
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -31,6 +34,9 @@ internal data class Receipt(
     val investmentId: String, val clientRequestId: String, val offerId: String,
     val templateCode: String, val name: String, val category: String,
     val investedDay: Int, val maturityDay: Int, val amountUsd: String,
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val progression: ProgressionAward? = null,
 )
 
 @Serializable

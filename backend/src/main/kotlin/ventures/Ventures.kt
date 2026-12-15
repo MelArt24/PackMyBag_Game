@@ -3,6 +3,7 @@ package com.am24.ventures
 import com.am24.game.config.*
 import com.am24.game.market.MarketRandom
 import com.am24.game.market.Mechanic
+import com.am24.progression.ProgressionAward
 import com.am24.simulation.GameError
 import com.am24.simulation.LockedSimulation
 import java.math.BigDecimal
@@ -18,7 +19,10 @@ internal data class Offer(
 }
 
 internal data class Order(val request: UUID, val offer: UUID, val day: Int, val amount: BigDecimal)
-internal data class Investment(val id: UUID, val order: Order, val maturity: Int, val result: Settlement? = null)
+internal data class Investment(
+    val id: UUID, val order: Order, val maturity: Int, val result: Settlement? = null,
+    val progression: ProgressionAward? = null,
+)
 internal data class Settlement(val outcome: String, val payout: BigDecimal)
 
 internal fun StartupCategory.maturity(day: Int) = day + termDays - 1
@@ -35,7 +39,7 @@ internal fun nextTemplate(seed: Long, day: Int, previous: StartupTemplate?): Sta
 }
 
 internal fun invest(
-    run: LockedSimulation, offers: List<Offer>, order: Order, persist: (Investment) -> Unit,
+    run: LockedSimulation, offers: List<Offer>, order: Order, persist: (Investment) -> ProgressionAward?,
 ): Investment {
     val investments = offers.mapNotNull { it.investment }
     investments.find { it.order.request == order.request }?.let {
@@ -52,7 +56,8 @@ internal fun invest(
     if (investments.count { it.result == null } >= StartupConfig.MAX_ACTIVE_INVESTMENTS)
         throw GameError("INVESTMENT_LIMIT")
     if (run.cashBalanceUsd < order.amount) throw GameError("INSUFFICIENT_CASH")
-    return Investment(UUID.randomUUID(), order, offer.template.category.maturity(run.day)).also(persist)
+    val investment = Investment(UUID.randomUUID(), order, offer.template.category.maturity(run.day))
+    return investment.copy(progression = persist(investment))
 }
 
 internal fun StartupCategory.settle(amount: BigDecimal, draw: BigDecimal): Settlement {

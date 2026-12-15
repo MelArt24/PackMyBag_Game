@@ -1,6 +1,7 @@
 package com.am24.trading
 
 import com.am24.game.config.GameConfig
+import com.am24.progression.ProgressionAward
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -17,6 +18,8 @@ import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.post
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -40,6 +43,9 @@ internal data class TradeResponse(
     val gameDay: Int,
     val realizedPnlUsd: String?,
     val executedAt: String,
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val progression: ProgressionAward? = null,
 )
 
 internal fun Route.tradingRoutes(execute: suspend (UUID, TradeCommand) -> TradeExecution) {
@@ -66,7 +72,7 @@ internal fun Route.tradingRoutes(execute: suspend (UUID, TradeCommand) -> TradeE
 
             val status = if (execution.replayed) HttpStatusCode.OK else HttpStatusCode.Created
             call.response.header(HttpHeaders.CacheControl, "no-store")
-            call.respond(status, execution.trade.toResponse())
+            call.respond(status, execution.trade.toResponse().copy(progression = execution.progression))
         }
     }
 }

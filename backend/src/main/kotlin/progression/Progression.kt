@@ -1,5 +1,6 @@
 package com.am24.progression
 
+import kotlinx.serialization.Serializable
 import java.time.Instant
 import java.util.UUID
 
@@ -55,7 +56,31 @@ internal data class AccountProgression(
     val totalAchievements: Int get() = achievements.size
 }
 
-internal data class ProgressionEventResult(
-    val newlyUnlockedAchievements: List<Achievement>,
-    val account: AccountProgression,
+@Serializable
+internal data class ProgressionAward(
+    val newlyUnlockedAchievements: List<AchievementUnlock>,
+    val gainedXp: Int,
+    val previousLevel: Int,
+    val level: Int,
+    val totalXp: Int,
 )
+
+@Serializable
+internal data class AchievementUnlock(
+    val code: String,
+    val name: String,
+    val description: String,
+    val xpReward: Int,
+    val iconKey: String,
+    val unlockedColor: String?,
+    val unlockedAt: String,
+)
+
+internal fun progressionAward(before: Int, unlocked: List<Achievement>, completionXp: Int): ProgressionAward {
+    val gained = Math.addExact(unlocked.sumOf { it.xpReward }, completionXp)
+    val total = Math.addExact(before, gained)
+    return ProgressionAward(unlocked.map {
+        AchievementUnlock(it.code, it.name, it.description, it.xpReward, it.iconKey,
+            it.unlockedColor, checkNotNull(it.unlockedAt).toString())
+    }, gained, calculateLevelProgress(before).level, calculateLevelProgress(total).level, total)
+}

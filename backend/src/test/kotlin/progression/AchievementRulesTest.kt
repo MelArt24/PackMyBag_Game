@@ -1,77 +1,34 @@
 package com.am24.progression
 
-import com.am24.portfolio.Portfolio
-import com.am24.portfolio.PortfolioHolding
-import com.am24.portfolio.PortfolioPosition
 import com.am24.progression.AchievementCode.*
-import java.math.BigDecimal.ZERO
-import java.time.Duration
-import java.time.Instant
-import java.util.UUID
-import kotlin.test.Test
-import kotlin.test.assertEquals
+import com.am24.simulation.FinalStatus.*
+import kotlin.test.*
 
 class AchievementRulesTest {
     @Test
-    fun accountMilestones() {
-        assertEquals(emptySet(), AchievementRules.account(AccountActivity(false, 0, 0)))
-        assertEquals(setOf(ACCOUNT_OPENED), AchievementRules.account(AccountActivity(true, 0, 0)))
-        assertEquals(setOf(ACCOUNT_OPENED, FIRST_STEPS), AchievementRules.account(AccountActivity(true, 1, 0)))
-        assertEquals(setOf(ACCOUNT_OPENED, FIRST_SALE), AchievementRules.account(AccountActivity(true, 0, 1)))
-        val firstTrades = setOf(ACCOUNT_OPENED, FIRST_STEPS, FIRST_SALE)
-        assertEquals(firstTrades, AchievementRules.account(AccountActivity(true, 5, 4)))
-        assertEquals(firstTrades + ACTIVE_TRADER, AchievementRules.account(AccountActivity(true, 5, 5)))
-        assertEquals(firstTrades + ACTIVE_TRADER, AchievementRules.account(AccountActivity(true, 25, 24)))
-        assertEquals(firstTrades + ACTIVE_TRADER + MARKET_VETERAN,
-            AchievementRules.account(AccountActivity(true, 25, 25)))
-    }
-
-    @Test
-    fun onlyDistinctPositiveHoldingsQualify() {
-        val holdings = List(5) { holding("1") }
-        val ignored = listOf(holding("0"), holding("-1"), holdings.first())
-        val expected = listOf(emptySet(), setOf(DIVERSIFIED), setOf(DIVERSIFIED), setOf(DIVERSIFIED, PORTFOLIO_BUILDER))
-        for ((index, count) in (2..5).withIndex()) {
-            val portfolio = valuation("100").copy(holdings = holdings.take(count) + ignored)
-            assertEquals(expected[index], AchievementRules.diversification(portfolio))
+    fun equityThresholdsAreInclusive() {
+        assertEquals(setOf(FIRST_PROFIT), AchievementRules.equity("10500.00".toBigDecimal()))
+        assertEquals(setOf(FIRST_LOSS), AchievementRules.equity("9000.00".toBigDecimal()))
+        for (equity in listOf("10499.99", "9000.01")) {
+            assertTrue(AchievementRules.equity(equity.toBigDecimal()).isEmpty())
         }
     }
 
     @Test
-    fun portfolioReturnUsesExactAmountsAtEveryThreshold() {
-        val green = setOf(INTO_THE_GREEN)
-        val bull = green + BULL_RIDER
-        val master = bull + MARKET_MASTER
-        val cases = mapOf(
-            "104.999" to emptySet(), "105" to green, "105.001" to green,
-            "109.999" to green, "110" to bull, "110.001" to bull,
-            "124.999" to bull, "125" to master, "125.001" to master,
-            "89.999" to setOf(REALITY_CHECK), "90" to setOf(REALITY_CHECK), "90.001" to emptySet(),
-        )
-        for ((total, expected) in cases) {
-            assertEquals(expected, AchievementRules.performance(valuation(total)), total)
-        }
+    fun milestonesMatchTheDayBeingEntered() {
+        assertEquals(setOf(TRADER), AchievementRules.enteringDay(25))
+        assertEquals(setOf(SURVIVOR), AchievementRules.enteringDay(49))
+        for (day in listOf(24, 26, 48, 50)) assertTrue(AchievementRules.enteringDay(day).isEmpty())
     }
 
     @Test
-    fun durationUsesElapsedDays() {
-        val start = Instant.parse("2026-03-25T12:00:00Z")
-        val week = start.plus(Duration.ofDays(7))
-        val month = start.plus(Duration.ofDays(30))
-        assertEquals(emptySet(), AchievementRules.duration(start, week.minusNanos(1)))
-        assertEquals(setOf(PATIENT_INVESTOR), AchievementRules.duration(start, week))
-        assertEquals(setOf(PATIENT_INVESTOR), AchievementRules.duration(start, month.minusNanos(1)))
-        assertEquals(setOf(PATIENT_INVESTOR, LONG_TERM_INVESTOR), AchievementRules.duration(start, month))
+    fun completionRequiresClosingDaySixtyForLossXp() {
+        assertEquals(100, completionXp(WON, 60, true))
+        assertEquals(30, completionXp(LOST, 60, true))
+        assertEquals(0, completionXp(LOST, 60, false))
+        assertEquals(0, completionXp(LOST, 59, true))
+        assertEquals(setOf(GAME_COMPLETED, FIRST_VICTORY), AchievementRules.completion(WON, true))
+        assertEquals(setOf(GAME_COMPLETED), AchievementRules.completion(LOST, true))
+        assertTrue(AchievementRules.completion(LOST, false).isEmpty())
     }
-
-    private fun holding(quantity: String): PortfolioHolding {
-        val position = PortfolioPosition(UUID.randomUUID(), "TEST", "Test", quantity.toBigDecimal(), ZERO, ZERO, "BANKRUPT")
-        return PortfolioHolding(position, ZERO, ZERO, ZERO, null)
-    }
-}
-
-internal fun valuation(total: String): Portfolio {
-    val state = com.am24.portfolio.PortfolioState(UUID.randomUUID(), "100".toBigDecimal(),
-        total.toBigDecimal(), emptyList(), ZERO, ZERO, 1)
-    return com.am24.portfolio.calculatePortfolio(state)
 }

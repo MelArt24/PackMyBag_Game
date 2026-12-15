@@ -1,6 +1,5 @@
 package com.am24.trading
 
-import com.am24.progression.evaluateProgressionSafely
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.math.BigDecimal
@@ -11,25 +10,22 @@ import java.util.UUID
 internal class TradingService(
     private val repository: TradingRepository,
     private val clock: Clock = Clock.systemUTC(),
-    private val onCommitted: suspend (UUID) -> Unit = {},
 ) {
-    suspend fun execute(userId: UUID, command: TradeCommand): TradeExecution {
-        val execution = withContext(Dispatchers.IO) { executeTransaction(userId, command) }
-        if (!execution.replayed) evaluateProgressionSafely("trade commit") { onCommitted(userId) }
-        return execution
-    }
+    suspend fun execute(userId: UUID, command: TradeCommand): TradeExecution =
+        withContext(Dispatchers.IO) { executeTransaction(userId, command) }
 
     private suspend fun executeTransaction(userId: UUID, command: TradeCommand): TradeExecution =
         repository.inTransaction {
             val simulation = lockSimulation(command.simulationId)
             if (simulation == null || simulation.userId != userId) fail(TradeFailure.SIMULATION_NOT_FOUND)
 
-            findExecution(command.simulationId, command.clientRequestId)?.let { original ->
+            findExecution(command.simulationId, command.clientRequestId)?.let { execution ->
+                val original = execution.trade
                 if (original.gameDay != command.expectedDay ||
                     original.assetId != command.assetId || original.side != command.side ||
                     original.quantity.compareTo(command.quantity) != 0
                 ) fail(TradeFailure.IDEMPOTENCY_CONFLICT)
-                return@inTransaction TradeExecution(original, replayed = true)
+                return@inTransaction execution
             }
 
             if (!simulation.active) fail(TradeFailure.SIMULATION_INACTIVE)
@@ -50,8 +46,8 @@ internal class TradingService(
                 saveHolding(command, calculation, executedAt)
             }
             val trade = insertExecution(command, calculation.amounts, executedAt)
-            checkEarlyDefeat(userId, command.simulationId, simulation.day, calculation.cashBalanceUsd)
-            TradeExecution(trade, replayed = false)
+            val progression = applyProgression(userId, trade)
+            TradeExecution(trade, replayed = false, progression = progression)
         }
     private fun fail(failure: TradeFailure): Nothing = throw TradeValidationException(failure)
 }

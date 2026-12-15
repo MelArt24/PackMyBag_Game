@@ -32,14 +32,15 @@ internal data class GameResult(
     val completionXp: Int,
 )
 
-internal fun Connection.finishGame(game: UUID, status: FinalStatus, equity: BigDecimal) {
+internal fun Connection.finishGame(game: UUID, status: FinalStatus, equity: BigDecimal, completionXp: Int) {
     prepareStatement("""
         UPDATE simulation_runs SET status = ?, final_value_usd = ?, ended_at = clock_timestamp(),
-            completion_xp = 0 WHERE id = ? AND status = 'ACTIVE'
+            completion_xp = ? WHERE id = ? AND status = 'ACTIVE'
     """.trimIndent()).use { sql ->
         sql.setString(1, status.name)
         sql.setBigDecimal(2, equity)
-        sql.setObject(3, game)
+        sql.setInt(3, completionXp)
+        sql.setObject(4, game)
         check(sql.executeUpdate() == 1)
     }
     prepareStatement("""

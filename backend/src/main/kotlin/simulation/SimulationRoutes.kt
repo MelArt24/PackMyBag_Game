@@ -2,6 +2,7 @@ package com.am24.simulation
 
 import com.am24.game.config.DifficultyConfig
 import com.am24.game.config.GameConfig
+import com.am24.progression.ProgressionAward
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
@@ -13,6 +14,8 @@ import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import java.util.UUID
 
@@ -27,6 +30,9 @@ private data class SimulationResponse(
     val difficulty: String,
     val targetEquityUsd: String,
     val marketTrend: String,
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val progression: ProgressionAward? = null,
 )
 
 internal fun Route.simulationRoutes(
@@ -69,4 +75,5 @@ private fun Simulation.toResponse() = SimulationResponse(
     difficulty = DifficultyConfig.forDay(currentDay).name,
     targetEquityUsd = GameConfig.finalVictoryMinimumUsd.toPlainString(),
     marketTrend = marketTrend.name,
+    progression = progression,
 )

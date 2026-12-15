@@ -152,35 +152,45 @@ class TradingServiceTest {
     )
 
     @Test
-    fun `progression runs after commit and its failure does not fail a trade`() {
-        var evaluations = 0
-        for (side in TradeSide.entries) {
-            lateinit var fixture: Fixture
-            fixture = Fixture(side = side, holding = sellHolding, onCommitted = { user ->
-                assertEquals(fixture.userId, user)
-                assertEquals(listOf("commit", "close"), fixture.jdbc.events.takeLast(2))
-                evaluations++
-                error("Injected progression failure")
-            })
-            assertFalse(fixture.execute().replayed)
-        }
-        assertEquals(2, evaluations)
-    }
-
-    @Test
-    fun `replay and rollback do not call progression`() {
-        val hook: suspend (UUID) -> Unit = { throw AssertionError("Unexpected progression evaluation") }
-        assertTrue(Fixture(previousExecution = true, onCommitted = hook).execute().replayed)
-        val fixture = Fixture(writeFailure = SQLException("Injected trade failure"), onCommitted = hook)
-        assertFailsWith<SQLException> { fixture.execute() }
-        assertEquals(listOf("rollback", "close"), fixture.jdbc.events.takeLast(2))
-    }
-
-    @Test
-    fun `progression cancellation propagates after commit`() {
-        val fixture = Fixture(onCommitted = { throw CancellationException("Injected cancellation") })
-        assertFailsWith<CancellationException> { fixture.execute() }
+    fun `newly inserted achievement awards XP and crosses the level boundary`() {
+        val fixture = Fixture(insertUnlock = true)
+        val award = checkNotNull(fixture.execute().progression)
+        assertEquals(listOf("FIRST_INVESTMENT"), award.newlyUnlockedAchievements.map { it.code })
+        assertEquals(20, award.gainedXp)
+        assertEquals(100, award.totalXp)
+        assertEquals(1, award.previousLevel)
+        assertEquals(2, award.level)
+        assertEquals(100, fixture.jdbc.parameters("UPDATE user_progress")[1])
+        assertTrue(fixture.jdbc.sql.any { it.startsWith("UPDATE transactions SET progression_data") })
         assertEquals(listOf("commit", "close"), fixture.jdbc.events.takeLast(2))
+    }
+
+    @Test
+    fun `no inserted unlock leaves XP unchanged`() {
+        val fixture = Fixture()
+        assertEquals(0, fixture.execute().progression?.gainedXp)
+        assertTrue(fixture.jdbc.sql.none { it.startsWith("UPDATE user_progress") })
+    }
+
+    @Test
+    fun `progression failure rolls back the entire trade`() {
+        val failure = SQLException("Injected progression failure")
+        val fixture = Fixture(progressionFailure = failure)
+        assertSame(failure, assertFailsWith<SQLException> { fixture.execute() })
+        assertEquals(listOf("rollback", "close"), fixture.jdbc.events.takeLast(2))
+        assertFalse("commit" in fixture.jdbc.events)
+    }
+
+    @Test
+    fun `replay uses the stored progression receipt`() {
+        val failure = SQLException("Progression must not run on replay")
+        val fixture = Fixture(previousExecution = true, progressionFailure = failure)
+        val execution = fixture.execute()
+        assertTrue(execution.replayed)
+        assertEquals(20, execution.progression?.gainedXp)
+        assertEquals(100, execution.progression?.totalXp)
+        assertEquals(2, execution.progression?.level)
+        assertEquals(2, fixture.jdbc.sql.size)
     }
 
     @Test
@@ -265,6 +275,7 @@ class TradingServiceTest {
         val completion = fixture.jdbc.parameters("UPDATE simulation_runs SET status")
         assertEquals("LOST", completion[1])
         assertEquals(BigDecimal("100.00"), completion[2])
+        assertEquals(0, completion[3])
         assertTrue(fixture.jdbc.sql.any { it.startsWith("UPDATE holdings") })
         assertEquals(listOf("commit", "close"), fixture.jdbc.events.takeLast(2))
     }
@@ -281,7 +292,8 @@ class TradingServiceTest {
         status: String = "ACTIVE",
         writeFailure: Throwable? = null,
         side: TradeSide = TradeSide.BUY,
-        onCommitted: suspend (UUID) -> Unit = {},
+        progressionFailure: Throwable? = null,
+        insertUnlock: Boolean = false,
     ) {
         val userId = UUID.randomUUID()
         val transactionId = UUID.randomUUID()
@@ -296,9 +308,23 @@ class TradingServiceTest {
                     "market_trend_rate" to BigDecimal("0.01"), "market_trend_days_left" to 5,
                     "cash_balance_usd" to BigDecimal(cash),
                 ) else null
+                sql.startsWith("SELECT total_xp") -> {
+                    progressionFailure?.let { throw it }
+                    assertTrue(sql.endsWith("FOR NO KEY UPDATE"))
+                    mapOf("total_xp" to 80)
+                }
+                sql.startsWith("WITH eligible") -> {
+                    assertTrue("ON CONFLICT (user_id, achievement_id) DO NOTHING" in sql)
+                    if (insertUnlock) mapOf(
+                        "code" to "FIRST_INVESTMENT", "name" to "First Investment",
+                        "description" to "Buy shares for the first time.", "xp_reward" to 20,
+                        "icon_key" to "achievement_first_steps", "unlocked_color" to null,
+                        "unlocked_at" to now.atOffset(UTC),
+                    ) else null
+                }
                 sql.startsWith("SELECT r.id, r.initial_cash_usd") -> mapOf(
                     "id" to command.simulationId, "initial_cash_usd" to BigDecimal("10000.00"),
-                    "cash_balance_usd" to BigDecimal("75.00"), "current_day" to day,
+                    "cash_balance_usd" to BigDecimal(if (cash == "100.06") "75.00" else "9975.00"), "current_day" to day,
                     "locked" to BigDecimal("0.00"), "realized" to BigDecimal.ZERO,
                     "asset_id" to command.assetId, "quantity" to BigDecimal("0.125000"),
                     "average_cost_usd" to BigDecimal("200.48"), "ticker" to "ABC",
@@ -311,7 +337,8 @@ class TradingServiceTest {
                     7 to BigDecimal("25.00"), 8 to BigDecimal("0.06"),
                     9 to Instant.parse("2026-11-27T15:00:00Z").atOffset(UTC),
                     10 to 1, 11 to if (side == TradeSide.SELL) BigDecimal("12.44") else null,
-                )) else null
+                )) + ("progression_data" to """{"newlyUnlockedAchievements":[],"gainedXp":20,
+                    "previousLevel":1,"level":2,"totalXp":100}""") else null
                 "FROM game_asset_states" in sql -> {
                     assertTrue("WHERE simulation_id = ? AND asset_id = ?" in sql)
                     assertEquals(command.simulationId, parameters[1])
@@ -326,8 +353,7 @@ class TradingServiceTest {
                 else -> error("Unexpected query: $sql")
             }
         }
-        private val service = TradingService(TradingRepository(jdbc.dataSource), clock,
-            onCommitted = onCommitted)
+        private val service = TradingService(TradingRepository(jdbc.dataSource), clock)
 
         fun execute(command: TradeCommand = this.command, userId: UUID = this.userId): TradeExecution =
             runBlocking { service.execute(userId, command) }
@@ -368,6 +394,10 @@ class TradingServiceTest {
                         events += "begin"
                         null
                     }
+                    "createArrayOf" -> stub<java.sql.Array> { method, _ ->
+                        check(method == "free")
+                        null
+                    }
                     "prepareStatement" -> statement((args[0] as String).trim().replace(Regex("\\s+"), " "))
                     "commit", "rollback", "close" -> { events += operation; null }
                     else -> error("Unexpected connection operation: $operation")
@@ -380,7 +410,7 @@ class TradingServiceTest {
             check(statements.put(sql, parameters) == null)
             return stub { method, args ->
                 when (method) {
-                    "setInt", "setObject", "setBigDecimal", "setString" -> { parameters[args[0] as Int] = args[1]; null }
+                    "setInt", "setObject", "setBigDecimal", "setString", "setArray" -> { parameters[args[0] as Int] = args[1]; null }
                     "executeQuery" -> resultSet(query(sql, parameters))
                     "executeUpdate" -> 1
                     "close" -> null

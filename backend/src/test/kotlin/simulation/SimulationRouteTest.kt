@@ -1,6 +1,7 @@
 package com.am24.simulation
 
 import com.am24.game.config.MarketTrend
+import com.am24.progression.ProgressionAward
 import com.am24.AccessTokens
 import com.am24.configureSecurity
 import com.am24.configureSerialization
@@ -52,12 +53,14 @@ class SimulationRouteTest {
     fun `create uses authenticated owner and returns only public fields`() = testApplication {
         setup(create = { owner ->
             assertEquals(user, owner)
-            simulation(BigDecimal("10000"))
+            simulation(BigDecimal("10000")).copy(progression = ProgressionAward(emptyList(), 0, 2, 2, 120))
         })
         val result = client.create()
         assertEquals(HttpStatusCode.Created, result.status)
         assertEquals("no-store", result.headers[HttpHeaders.CacheControl])
-        assertJson(responseJson("10000.00", "10000.00"), result.bodyAsText())
+        val expected = responseJson("10000.00", "10000.00").dropLast(1) +
+            ""","progression":{"newlyUnlockedAchievements":[],"gainedXp":0,"previousLevel":2,"level":2,"totalXp":120}}"""
+        assertJson(expected, result.bodyAsText())
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.am24.trading
 
+import com.am24.progression.ProgressionAward
 import java.math.BigDecimal
 import java.time.Instant
 import java.util.UUID
@@ -32,7 +33,9 @@ internal data class ExecutedTrade(
     val gameDay: Int,
 )
 
-internal data class TradeExecution(val trade: ExecutedTrade, val replayed: Boolean)
+internal data class TradeExecution(
+    val trade: ExecutedTrade, val replayed: Boolean, val progression: ProgressionAward? = null,
+)
 
 // parameters of a specific trade
 internal data class TradeAmounts(

@@ -24,11 +24,11 @@ private val ProgressionNoStore = createRouteScopedPlugin("ProgressionNoStore") {
 }
 
 internal fun Route.progressionRoutes(
-    refresh: suspend (UUID) -> AccountProgression,
+    read: suspend (UUID) -> AccountProgression,
 ) {
     authenticate {
         get("/profile") {
-            val account = refresh(call.progressionUserId())
+            val account = read(call.progressionUserId())
             call.respond(buildJsonObject {
                 put("userId", account.userId.toString())
                 put("nickname", account.nickname)
@@ -38,7 +38,7 @@ internal fun Route.progressionRoutes(
             })
         }.install(ProgressionNoStore)
         get("/achievements") {
-            val account = refresh(call.progressionUserId())
+            val account = read(call.progressionUserId())
             call.respond(buildJsonObject {
                 put("achievements", JsonArray(account.achievements.sortedBy { it.code }.map { it.toJson() }))
             })

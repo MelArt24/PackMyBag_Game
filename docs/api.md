@@ -35,15 +35,15 @@ use the simulator model.
 | GET | [`/portfolio`](#14-portfolio) | Bearer access token | Implemented |
 | GET | [`/portfolio/history`](#14-portfolio) | Bearer access token | Implemented |
 | GET | [`/transactions`](#132-list-transactions) | Bearer access token | Implemented |
-| GET | [`/profile`](#151-get-profile) | Bearer access token | Implemented, needs adaptation |
-| GET | [`/achievements`](#152-list-achievements) | Bearer access token | Implemented, needs adaptation |
+| GET | [`/profile`](#151-get-profile) | Bearer access token | Implemented |
+| GET | [`/achievements`](#152-list-achievements) | Bearer access token | Implemented |
 | GET | [`/`](#9-development-endpoints) | None | Development |
 | GET | [`/json/kotlinx-serialization`](#9-development-endpoints) | None | Development |
 
 ### Game data integration
 
 Game creation uses fixed capital and initializes a separate market.
-Profile and achievements still reflect simulator progression.
+Profile and achievements expose permanent player progression for the game.
 The [GDD](GDD.md) defines the intended behavior.
 
 ## 3. Common Request and Response Models
@@ -275,7 +275,9 @@ Only the caller's ACTIVE game is visible. Archived games are excluded.
 The server sets starting capital and initializes a new independent market.
 A competing or repeated request cannot overwrite the active game. After
 409 or an uncertain outcome, retrieve the active game before retrying.
-Only the documented 404 confirms absence. Neither route evaluates achievements.
+Only the documented 404 confirms absence. A successful creation includes
+`progression` as defined in [Operation awards](#153-operation-awards).
+`GET /games/active` returns the current game without the creation award.
 
 ## 6. Basic Next Day and market
 
@@ -292,7 +294,9 @@ POST `/games/{gameId}/next-day` accepts JSON with a UUID and an integer day.
 {"clientRequestId":"512c1d40-a1f7-4a08-9fc1-1a00895ac91c","expectedDay":12}
 ```
 
-200 OK returns the saved report. The completed day determines the difficulty used for resolution.
+200 OK returns the saved report, including the
+[progression award](#153-operation-awards) for newly processed days.
+The completed day determines the difficulty used for resolution.
 
 ```json
 {
@@ -312,7 +316,14 @@ POST `/games/{gameId}/next-day` accepts JSON with a UUID and an integer day.
   },
   "marketTrend":"BULL",
   "equityUsd":"10125.50",
-  "equityChangeUsd":"-12.20"
+  "equityChangeUsd":"-12.20",
+  "progression":{
+    "newlyUnlockedAchievements":[],
+    "gainedXp":0,
+    "previousLevel":1,
+    "level":1,
+    "totalXp":40
+  }
 }
 ```
 
@@ -403,7 +414,7 @@ authenticated user. Responses use Cache-Control: no-store.
   "returnPercent": "100.00",
   "completedDays": 60,
   "tradeCount": 24,
-  "completionXp": 0
+  "completionXp": 100
 }
 ~~~
 
@@ -412,7 +423,11 @@ decimal strings with two fractional digits. Total P&L is final equity
 minus initial capital. Return is 100 times total P&L divided by initial
 capital. Completed days count saved day resolutions. A trade that triggers
 defeat counts toward tradeCount and the open day remains incomplete.
-Completion XP is zero pending progression integration.
+`completionXp` is the persisted run bonus of 100 for victory, 30 for
+defeat when closing Day 60, and 0 for early defeat. A defeat during an
+open Day 60 counts as early defeat. Achievement rewards appear in the
+triggering operation's [progression award](#153-operation-awards). Archived
+results from before progression retain their recorded bonus.
 
 Malformed UUIDs return 400 INVALID_REQUEST. Authentication failures return
 401. Missing and foreign games return 404 GAME_NOT_FOUND. An owned active
@@ -498,7 +513,8 @@ uses the active asset price in this run. Gross is rounded to cents before
 the $1 BUY minimum and the 0.25% fee on either side. Only full liquidation
 may round to zero gross. Positive sales below $1 are allowed.
 
-201 returns the execution shown in section 13.2 without ticker or name.
+201 returns the execution shown in section 13.2 without ticker or name,
+plus the [progression award](#153-operation-awards).
 `gameDay` is the accepted day. `realizedPnlUsd` is null for BUY and signed
 net proceeds minus sold cost basis for SELL. A matching retry returns
 200 with the same record even after day advancement or completion.
@@ -661,8 +677,9 @@ timestamps. Timestamps may include fractional seconds.
 
 ### 15.1 Get Profile
 
-`GET /profile` refreshes the user's currently verifiable achievements before
-returning `200 OK`. It works for accounts without an active simulation.
+`GET /profile` returns the account's stored lifetime XP, calculated level
+and game achievement counts with `200 OK`. It works for accounts without
+an active game.
 
 ```json
 {
@@ -679,7 +696,7 @@ returning `200 OK`. It works for accounts without an active simulation.
   "xpRequiredForLevel": 100,
   "levelProgress": 0.2,
   "unlockedAchievements": 1,
-  "totalAchievements": 14
+  "totalAchievements": 10
 }
 ```
 
@@ -692,19 +709,20 @@ starts at `50 × L × (L - 1)` XP, beginning with level 1 at 0 XP.
 
 ### 15.2 List Achievements
 
-`GET /achievements` refreshes currently verifiable achievements and returns
-`200 OK` with the visible catalog sorted by code.
+`GET /achievements` returns the game catalog and the account's stored
+unlock timestamps with `200 OK`. Items are sorted by code. Both progression
+reads are read-only. The server awards XP and achievements on game actions.
 
 ```json
 {
   "achievements": [
     {
-      "code": "ACCOUNT_OPENED",
-      "name": "Account Opened",
-      "description": "Create your first simulation.",
+      "code": "NEW_BEGINNING",
+      "name": "New Beginning",
+      "description": "Start your first game.",
       "xpReward": 20,
       "iconKey": "achievement_account_opened",
-      "unlockedColor": "#87CFA5",
+      "unlockedColor": null,
       "isUnlocked": false,
       "unlockedAt": null
     }
@@ -712,10 +730,29 @@ starts at `50 × L × (L - 1)` XP, beginning with level 1 at 0 XP.
 }
 ```
 
-Include active achievements and inactive achievements the account previously
-unlocked. Inactive locked achievements are omitted. A locked item has an
+The catalog contains the ten GDD game achievement codes, filtered to
+active definitions and previously unlocked game achievements. Inactive locked achievements are omitted. A locked item has an
 explicit JSON null in `unlockedAt`. `unlockedColor` is a `#RRGGBB` string or
 an explicit null if the catalog omits a color.
+
+### 15.3 Operation awards
+
+Successful game creation, trade execution, startup investment and Next Day
+return a `progression` object. The award is committed with the action.
+
+| Field | Meaning |
+|---|---|
+| `newlyUnlockedAchievements` | Achievements unlocked by this action, sorted by code. Each includes `code`, `name`, `description`, `xpReward`, `iconKey`, nullable `unlockedColor` and UTC `unlockedAt`. |
+| `gainedXp` | Sum of new achievement XP and any completion bonus. |
+| `previousLevel`, `level` | Account level immediately before and after the award. |
+| `totalXp` | Lifetime XP immediately after the action. |
+
+An action with no awards returns an empty list, zero gained XP and matching
+levels. Replayed trades, investments and Daily Reports return their original
+progression object, including its original totals. Records created before
+progression omit the object. Trader and Survivor appear in the reports
+entering Days 25 and 49, respectively. Each achievement unlocks once per
+account.
 
 ## 16. Startup investments
 
@@ -759,7 +796,8 @@ Use canonical UUIDs, an integer day from 1 through 60 and a plain USD
 string with 1?4 integer digits and up to two fractional digits ($100?3000).
 200 returns an immutable receipt with `investmentId`, `clientRequestId`,
 `offerId`, `templateCode`, `name`, `category`, `investedDay`, `maturityDay`
-and `amountUsd` (two decimals). Retrying the same normalized order within
+and `amountUsd` (two decimals), plus the
+[progression award](#153-operation-awards). Retrying the same normalized order within
 the game returns that receipt even after settlement or archival. No fee or
 early withdrawal. Each offer accepts one investment. At most three can be active.
 

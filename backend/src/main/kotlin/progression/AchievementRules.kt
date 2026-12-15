@@ -1,46 +1,35 @@
 package com.am24.progression
 
-import com.am24.portfolio.Portfolio
-import java.time.Duration
-import java.time.Instant
+import com.am24.game.config.GameConfig
+import com.am24.game.config.ProgressionConfig
+import com.am24.simulation.FinalStatus
+import java.math.BigDecimal
 
 internal enum class AchievementCode {
-    ACCOUNT_OPENED, LONG_VIEW, FIRST_STEPS, FIRST_SALE, ACTIVE_TRADER, MARKET_VETERAN,
-    DIVERSIFIED, PORTFOLIO_BUILDER, INTO_THE_GREEN, BULL_RIDER, MARKET_MASTER,
-    REALITY_CHECK, PATIENT_INVESTOR, LONG_TERM_INVESTOR,
+    NEW_BEGINNING, FIRST_INVESTMENT, FIRST_PROFIT, FIRST_LOSS, TRADER, SURVIVOR,
+    VENTURE_CAPITALIST, SUCCESSFUL_VENTURE, GAME_COMPLETED, FIRST_VICTORY,
 }
 
-internal data class AccountActivity(val hasSimulation: Boolean, val buys: Int, val sells: Int)
-
 internal object AchievementRules {
-    fun account(activity: AccountActivity): Set<AchievementCode> = buildSet {
-        if (activity.hasSimulation) add(AchievementCode.ACCOUNT_OPENED)
-        if (activity.buys >= 1) add(AchievementCode.FIRST_STEPS)
-        if (activity.sells >= 1) add(AchievementCode.FIRST_SALE)
-        val trades = activity.buys.toLong() + activity.sells
-        if (trades >= 10) add(AchievementCode.ACTIVE_TRADER)
-        if (trades >= 50) add(AchievementCode.MARKET_VETERAN)
+    fun equity(value: BigDecimal): Set<AchievementCode> = buildSet {
+        if (value >= ProgressionConfig.firstProfitEquityUsd) add(AchievementCode.FIRST_PROFIT)
+        if (value <= ProgressionConfig.firstLossEquityUsd) add(AchievementCode.FIRST_LOSS)
     }
 
-    fun diversification(portfolio: Portfolio): Set<AchievementCode> = buildSet {
-        val assets = portfolio.holdings.asSequence().map { it.position }
-            .filter { it.quantity.signum() > 0 }.map { it.assetId }.toSet().size
-        if (assets >= 3) add(AchievementCode.DIVERSIFIED)
-        if (assets >= 5) add(AchievementCode.PORTFOLIO_BUILDER)
+    fun enteringDay(day: Int): Set<AchievementCode> = when (day) {
+        ProgressionConfig.TRADER_DAY -> setOf(AchievementCode.TRADER)
+        ProgressionConfig.SURVIVOR_DAY -> setOf(AchievementCode.SURVIVOR)
+        else -> emptySet()
     }
 
-    fun performance(portfolio: Portfolio): Set<AchievementCode> = buildSet {
-        val total = portfolio.equityUsd
-        val initial = portfolio.state.initialCashUsd
-        if (total >= initial * "1.05".toBigDecimal()) add(AchievementCode.INTO_THE_GREEN)
-        if (total >= initial * "1.10".toBigDecimal()) add(AchievementCode.BULL_RIDER)
-        if (total >= initial * "1.25".toBigDecimal()) add(AchievementCode.MARKET_MASTER)
-        if (total <= initial * "0.90".toBigDecimal()) add(AchievementCode.REALITY_CHECK)
+    fun completion(status: FinalStatus?, completedFullLength: Boolean): Set<AchievementCode> = buildSet {
+        if (completedFullLength) add(AchievementCode.GAME_COMPLETED)
+        if (status == FinalStatus.WON) add(AchievementCode.FIRST_VICTORY)
     }
+}
 
-    fun duration(startedAt: Instant, now: Instant): Set<AchievementCode> = buildSet {
-        val elapsed = Duration.between(startedAt, now)
-        if (elapsed >= Duration.ofDays(7)) add(AchievementCode.PATIENT_INVESTOR)
-        if (elapsed >= Duration.ofDays(30)) add(AchievementCode.LONG_TERM_INVESTOR)
-    }
+internal fun completionXp(status: FinalStatus, day: Int, dayResolved: Boolean): Int = when {
+    status == FinalStatus.WON -> ProgressionConfig.VICTORY_XP
+    dayResolved && day == GameConfig.DURATION_DAYS -> ProgressionConfig.FULL_LENGTH_LOSS_XP
+    else -> ProgressionConfig.EARLY_LOSS_XP
 }

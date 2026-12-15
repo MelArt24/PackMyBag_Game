@@ -1,6 +1,8 @@
 package com.am24.simulation
 
 import com.am24.portfolio.capturePortfolio
+import com.am24.progression.AchievementEngine
+import com.am24.progression.ProgressionAward
 import java.math.BigDecimal
 import java.sql.Connection
 import java.sql.ResultSet
@@ -18,6 +20,7 @@ internal data class Simulation(
     val currentDay: Int,
     val status: String,
     val marketTrend: MarketTrend,
+    val progression: ProgressionAward? = null,
 )
 
 internal class SimulationRepository(private val dataSource: DataSource) {
@@ -43,8 +46,9 @@ internal class SimulationRepository(private val dataSource: DataSource) {
                     connection.initializeAssets(run.id, market)
                     connection.capturePortfolio(userId, run.id, 0)
                 }
+                val created = run?.copy(progression = AchievementEngine(connection, userId).gameCreated())
                 connection.commit()
-                run
+                created
             } catch (failure: Throwable) {
                 connection.rollback()
                 throw failure

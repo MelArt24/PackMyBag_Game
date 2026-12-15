@@ -28,7 +28,6 @@ class ProgressionRoutesTest {
     private val session = UUID.randomUUID()
     private val createdAt = Instant.parse("2026-12-01T09:00:00.123Z")
     private val store = FakeStore()
-    private val engine = AchievementEngine(store)
 
     @Test
     fun profileReturnsExactNumericFieldsForAnAccountWithoutSimulation() = testApplication {
@@ -39,59 +38,43 @@ class ProgressionRoutesTest {
             {"userId":"$owner","nickname":"Investor","email":"investor@example.test","createdAt":"$createdAt",
              "totalXp":0,"level":1,"currentLevelMinXp":0,"nextLevelMinXp":100,"xpIntoLevel":0,
              "xpToNextLevel":100,"xpRequiredForLevel":100,"levelProgress":0.0,
-             "unlockedAchievements":0,"totalAchievements":3}
+             "unlockedAchievements":0,"totalAchievements":10}
         """), response.json())
     }
 
     @Test
-    fun readsRefreshAchievementsAndUseTheSameVisibleCatalogForCounts() = testApplication {
-        store.unlock(owner, setOf(AchievementCode.FIRST_STEPS))
-        store.inactive += AchievementCode.FIRST_STEPS
-        store.activity = AccountActivity(hasSimulation = true, buys = 0, sells = 0)
+    fun readsReturnStoredProgressionForTheAuthenticatedAccount() = testApplication {
+        store.unlocked = setOf(AchievementCode.NEW_BEGINNING)
+        store.xp = 100
         setup()
         val response = client.get("/achievements") { bearerAuth(token()) }
         response.checkStatus(HttpStatusCode.OK)
         val catalog = response.json().getValue("achievements").jsonArray
-        assertEquals(listOf("ACCOUNT_OPENED", "FIRST_STEPS", "LONG_VIEW"),
+        assertEquals(AchievementCode.entries.map { it.name }.sorted(),
             catalog.map { it.jsonObject.getValue("code").jsonPrimitive.content })
-        assertEquals(json("""
-            {"code":"LONG_VIEW","name":"Long View","description":"View a nonempty one-year asset price chart.",
-             "xpReward":20,"iconKey":"achievement_long_view","unlockedColor":null,"isUnlocked":false,"unlockedAt":null}
-        """), catalog.last())
-        assertEquals(JsonPrimitive(true), catalog[0].jsonObject["isUnlocked"])
-        assertEquals(JsonPrimitive(createdAt.toString()), catalog[1].jsonObject["unlockedAt"])
-        assertEquals(JsonPrimitive("#87CFA5"), catalog[1].jsonObject["unlockedColor"])
+        val achievement = catalog.single { it.jsonObject["code"] == JsonPrimitive("NEW_BEGINNING") }
+        assertEquals(JsonPrimitive(createdAt.toString()), achievement.jsonObject["unlockedAt"])
+        assertEquals(JsonPrimitive(true), achievement.jsonObject["isUnlocked"])
 
         val profile = client.get("/profile") { bearerAuth(token()) }
         profile.checkStatus(HttpStatusCode.OK)
-        assertEquals(JsonPrimitive(70), profile.json()["totalXp"])
-        assertEquals(JsonPrimitive(1), profile.json()["level"])
-        assertEquals(JsonPrimitive(0.7), profile.json()["levelProgress"])
-        assertEquals(JsonPrimitive(2), profile.json()["unlockedAchievements"])
-        assertEquals(JsonPrimitive(3), profile.json()["totalAchievements"])
+        assertEquals(JsonPrimitive(100), profile.json()["totalXp"])
+        assertEquals(JsonPrimitive(2), profile.json()["level"])
+        assertEquals(JsonPrimitive(0.0), profile.json()["levelProgress"])
+        assertEquals(JsonPrimitive(1), profile.json()["unlockedAchievements"])
+        assertEquals(JsonPrimitive(10), profile.json()["totalAchievements"])
 
         val otherResponse = client.get("/achievements?userId=$owner") { bearerAuth(token(other)) }
         otherResponse.checkStatus(HttpStatusCode.OK)
-        val otherCatalog = otherResponse.json().getValue("achievements").jsonArray
-        assertEquals(2, otherCatalog.size)
-        assertTrue(otherCatalog.all { it.jsonObject["isUnlocked"] == JsonPrimitive(false) })
+        assertTrue(otherResponse.json().getValue("achievements").jsonArray.all {
+            it.jsonObject["isUnlocked"] == JsonPrimitive(false)
+        })
     }
 
     @Test
-    fun profileRefreshReturnsAnExactLevelThreshold() = testApplication {
-        store.inactive -= AchievementCode.FIRST_SALE
-        store.inactive += AchievementCode.ACCOUNT_OPENED
-        store.activity = AccountActivity(hasSimulation = true, buys = 1, sells = 1)
+    fun clientCannotSubmitProgressionEvents() = testApplication {
         setup()
-        val response = client.get("/profile") { bearerAuth(token()) }
-        response.checkStatus(HttpStatusCode.OK)
-        val profile = response.json()
-        assertEquals(JsonPrimitive(100), profile["totalXp"])
-        assertEquals(JsonPrimitive(2), profile["level"])
-        assertEquals(JsonPrimitive(100), profile["currentLevelMinXp"])
-        assertEquals(JsonPrimitive(300), profile["nextLevelMinXp"])
-        assertEquals(JsonPrimitive(0), profile["xpIntoLevel"])
-        assertEquals(JsonPrimitive(0.0), profile["levelProgress"])
+        assertEquals(HttpStatusCode.NotFound, client.post("/progression/events") { bearerAuth(token()) }.status)
     }
 
     @Test
@@ -112,7 +95,7 @@ class ProgressionRoutesTest {
 
     @Test
     fun unexpectedErrorsUseStandardResponseWithoutLeakingDetails() = testApplication {
-        setup(refresh = { error("private SQL details") })
+        setup(read = { error("private SQL details") })
         val responses = listOf(
             client.get("/profile") { bearerAuth(token()) },
             client.get("/achievements") { bearerAuth(token()) },
@@ -124,7 +107,7 @@ class ProgressionRoutesTest {
     }
 
     private fun ApplicationTestBuilder.setup(
-        refresh: suspend (UUID) -> AccountProgression = engine::refresh,
+        read: suspend (UUID) -> AccountProgression = store::read,
     ) {
         environment { config = MapApplicationConfig() }
         application {
@@ -133,7 +116,7 @@ class ProgressionRoutesTest {
             configureSecurity(tokens)
             routing {
                 authenticate { get("/unrelated") { call.respondText("OK") } }
-                progressionRoutes(refresh)
+                progressionRoutes(read)
             }
         }
     }
@@ -148,38 +131,17 @@ class ProgressionRoutesTest {
     private fun json(text: String) = Json.parseToJsonElement(text).jsonObject
     private suspend fun HttpResponse.json() = json(bodyAsText())
 
-    private inner class FakeStore : ProgressionStore {
-        private val catalog = listOf(
-            Achievement("LONG_VIEW", "Long View", "View a nonempty one-year asset price chart.", 20,
-                "achievement_long_view", null, null),
-            Achievement("FIRST_STEPS", "First Steps", "Complete your first BUY.", 50,
-                "achievement_first_steps", "#87CFA5", null),
-            Achievement("ACCOUNT_OPENED", "Account Opened", "Create your first simulation.", 20,
-                "achievement_account_opened", "#87CFA5", null),
-            Achievement("FIRST_SALE", "First Sale", "Complete your first SELL.", 50,
-                "achievement_first_sale", null, null),
-            Achievement("REALITY_CHECK", "Reality Check", "Portfolio loss.", 50,
-                "achievement_reality_check", null, null),
-        )
-        var inactive = setOf(AchievementCode.FIRST_SALE, AchievementCode.REALITY_CHECK)
-        var activity = AccountActivity(false, 0, 0)
-        private val unlocked = mutableMapOf<UUID, MutableSet<String>>()
+    private inner class FakeStore {
+        var unlocked = emptySet<AchievementCode>()
+        var xp = 0
 
-        override fun readActivity(userId: UUID) = if (userId == owner) activity else AccountActivity(false, 0, 0)
-
-        override fun readProgression(userId: UUID): AccountProgression = synchronized(this) {
-            val codes = unlocked[userId].orEmpty()
-            val visible = catalog.filter { it.code in codes || AchievementCode.valueOf(it.code) !in inactive }
-                .map { if (it.code in codes) it.copy(unlockedAt = createdAt) else it }
-            AccountProgression(userId, "Investor", "investor@example.test", createdAt,
-                calculateLevelProgress(visible.filter { it.isUnlocked }.sumOf { it.xpReward }), visible)
-        }
-
-        override suspend fun unlock(userId: UUID, candidates: Set<AchievementCode>): List<Achievement> =
-            synchronized(this) {
-                val eligible = (candidates - inactive).map { it.name }.toSet()
-                val codes = unlocked.getOrPut(userId) { mutableSetOf() }
-                catalog.filter { it.code in eligible && codes.add(it.code) }.map { it.copy(unlockedAt = createdAt) }
+        fun read(userId: UUID): AccountProgression {
+            val achievements = AchievementCode.entries.map {
+                Achievement(it.name, it.name, "", 20, "", null,
+                    createdAt.takeIf { _ -> userId == owner && it in unlocked })
             }
+            return AccountProgression(userId, "Investor", "investor@example.test", createdAt,
+                calculateLevelProgress(if (userId == owner) xp else 0), achievements)
+        }
     }
 }

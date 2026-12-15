@@ -202,5 +202,32 @@ timestamp in the triggering transaction. The run stops on its current day,
 releases the active-run slot, and retains its ledgers and pending investments.
 Next Day stores the final result in the replayable report. The result endpoint
 reads the archived outcome and counts recorded days and trades in one
-owner-filtered query. Completion XP is stored as zero pending progression
-integration.
+owner-filtered query. The result includes the persisted completion bonus.
+
+## Player progression
+
+The achievement engine evaluates the ten seeded game achievements using
+server-generated outcomes. Creation evaluates New Beginning. Trades use
+the executed side and post-trade equity. Startup investment uses the
+persisted commitment and resulting equity. Next Day uses closing equity,
+successful settlements, entry into Day 25 or 49, and the final outcome.
+Closing Day 60 earns Game Completed. A win also qualifies for First
+Victory. The completion bonus is 100 XP for victory, 30 XP for defeat at
+the close of Day 60, and zero for early defeat, including during open
+Day 60.
+
+The caller lends the engine its JDBC connection. Under the run lock,
+progression locks the account's `user_progress` row. The unique
+`user_achievements` key and `INSERT ... ON CONFLICT DO NOTHING RETURNING`
+ensure only inserted unlocks contribute achievement XP. The guarded
+ACTIVE-to-finished update records the completion bonus in the same
+transaction as the account XP award. A failure rolls back the action and
+its awards together. Levels still derive from lifetime XP using
+`50 * L * (L - 1)` as the threshold for level `L`.
+
+Trade and investment rows store the original progression response. Daily
+reports already persist their response payload. After ownership validation,
+replay returns that stored response before evaluating game rules or awards.
+Profile and achievement reads use the authenticated account's persisted
+state. The API filters the catalog to game achievement codes and preserves
+existing lifetime XP.

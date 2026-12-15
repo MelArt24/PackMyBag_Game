@@ -5,6 +5,7 @@ import com.am24.game.config.EventTemplate
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.encodeToString
 import com.am24.portfolio.ClosingEquity
+import com.am24.progression.*
 import com.am24.game.config.MarketTrend
 import com.am24.game.config.RiskLevel
 import com.am24.game.market.*
@@ -26,6 +27,14 @@ class NextDayTest {
     private var saved: DailyReport? = null
     private val closes = mutableListOf<DayClose>()
     private val ledger = mutableListOf<Offer>()
+    private val unlocked = mutableSetOf<AchievementCode>()
+    private var xp = 0
+    private val engine = AchievementEngine { candidates, bonus ->
+        progressionAward(xp, candidates.filter(unlocked::add).map {
+            Achievement(it.name, it.name, "", if (it == AchievementCode.FIRST_VICTORY) 100 else 50,
+                "", null, java.time.Instant.EPOCH)
+        }, bonus).also { xp = it.totalXp }
+    }
     private val tx = object : DayTransaction {
         override val ventures = object : VentureStore {
             override fun offers() = ledger.toList()
@@ -48,8 +57,12 @@ class NextDayTest {
         override fun finish(run: LockedSimulation, status: FinalStatus, equity: BigDecimal): GameResult {
             this@NextDayTest.run = run.copy(active = false)
             return GameResult(status.name, "10000.00", equity.toPlainString(), "20000.00",
-                (equity - BigDecimal("10000.00")).toPlainString(), "0.00", run.day, 0, 0)
+                (equity - BigDecimal("10000.00")).toPlainString(), "0.00", run.day, 0, completionXp(status, run.day, true))
         }
+        override fun award(run: LockedSimulation, equity: BigDecimal, successfulVenture: Boolean,
+                           status: FinalStatus?, completionXp: Int) =
+            engine.dayClosed(run.day, equity, successfulVenture, status, completionXp)
+
         override fun save(report: DailyReport) {
             run = run.copy(day = report.currentDay)
             saved = report
@@ -189,9 +202,36 @@ class NextDayTest {
         assertEquals(60, final.currentDay)
         assertEquals(60, final.completedDay)
         assertEquals("WON", final.gameResult?.status)
+        assertEquals(100, final.gameResult?.completionXp)
+        assertEquals(250, final.progression?.gainedXp)
         reject("GAME_INACTIVE", 60, request = UUID.randomUUID())
         assertEquals(final, tx.advance(owner, game, finalKey, 60))
         assertEquals(2, closes.size)
+    }
+
+    @Test fun milestonesAreAwardedOnEntryAndReplayPreservesTheOriginalAward() {
+        equity = BigDecimal("10000.00")
+        for ((day, code) in listOf(24 to AchievementCode.TRADER, 48 to AchievementCode.SURVIVOR)) {
+            run = run.copy(day = day)
+            val request = UUID.randomUUID()
+            val report = tx.advance(owner, game, request, day)
+            assertEquals(day + 1, report.currentDay)
+            assertEquals(listOf(code.name), report.progression?.newlyUnlockedAchievements?.map { it.code })
+            assertEquals(report, tx.advance(owner, game, request, day))
+        }
+        assertEquals(2, closes.size)
+    }
+
+    @Test fun closingDaySixtyWithDefeatRecordsTheBonusOnce() {
+        run = run.copy(day = 60)
+        equity = BigDecimal("10000.00")
+        val report = tx.advance(owner, game, key, 60)
+        assertEquals("LOST", report.gameResult?.status)
+        assertEquals(30, report.gameResult?.completionXp)
+        assertEquals(80, report.progression?.gainedXp)
+        assertEquals(report, tx.advance(owner, game, key, 60))
+        assertEquals(80, xp)
+        assertEquals(1, closes.size)
     }
 
     @Test fun earlyDefeatKeepsCurrentDayAndOutstandingInvestment() {
@@ -202,6 +242,7 @@ class NextDayTest {
         val report = tx.advance(owner, game, key, 12)
         assertEquals(12, report.currentDay)
         assertEquals("LOST", report.gameResult?.status)
+        assertEquals(0, report.gameResult?.completionXp)
         assertEquals(listOf(investment), ledger.map { it.investment })
         reject("GAME_INACTIVE", 12, request = UUID.randomUUID())
         assertEquals(report, tx.advance(owner, game, key, 12))

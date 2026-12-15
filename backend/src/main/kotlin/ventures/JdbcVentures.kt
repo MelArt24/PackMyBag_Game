@@ -3,6 +3,11 @@ package com.am24.ventures
 import com.am24.game.config.StartupConfig
 import com.am24.game.config.StartupTemplate
 import com.am24.simulation.*
+import com.am24.portfolio.calculatePortfolio
+import com.am24.portfolio.readPortfolio
+import com.am24.progression.AchievementEngine
+import com.am24.progression.ProgressionAward
+import kotlinx.serialization.json.Json
 import java.sql.Connection
 import java.util.UUID
 import javax.sql.DataSource
@@ -26,8 +31,8 @@ internal class VentureRepository(private val pool: DataSource) {
 
     suspend fun submit(owner: UUID, game: UUID, order: Order) = locked(owner, game) { run, store ->
         val offers = store.offers()
-        val investment = invest(run, offers, order, store::insert)
-        investment.receipt(offers.single { it.id == order.offer }.template)
+        val investment = invest(run, offers, order) { store.insert(owner, it) }
+        investment.receipt(offers.single { it.id == order.offer }.template).copy(progression = investment.progression)
     }
 }
 
@@ -36,7 +41,7 @@ internal class JdbcVentures(private val db: Connection, private val game: UUID) 
     override fun offers(): List<Offer> = db.prepareStatement("""
         SELECT o.id, o.template_code, o.category, o.available_from_day, o.available_until_day,
                i.id AS investment_id, i.client_request_id, i.invested_day, i.amount_usd,
-               i.maturity_day, i.outcome, i.payout_usd
+               i.maturity_day, i.outcome, i.payout_usd, i.progression_data
         FROM startup_offers o LEFT JOIN startup_investments i
           ON i.simulation_id = o.simulation_id AND i.offer_id = o.id
         WHERE o.simulation_id = ? ORDER BY o.available_from_day
@@ -53,7 +58,7 @@ internal class JdbcVentures(private val db: Connection, private val game: UUID) 
                             rows.getInt("invested_day"), rows.getBigDecimal("amount_usd"))
                         Investment(it, order, rows.getInt("maturity_day"), rows.getString("outcome")?.let { name ->
                             Settlement(name, rows.getBigDecimal("payout_usd"))
-                        })
+                        }, rows.getString("progression_data")?.let { data -> Json.decodeFromString<ProgressionAward>(data) })
                     }
                     add(Offer(id, template, rows.getInt("available_from_day"),
                         rows.getInt("available_until_day"), investment))
@@ -62,7 +67,7 @@ internal class JdbcVentures(private val db: Connection, private val game: UUID) 
         }
     }
 
-    fun insert(investment: Investment) {
+    fun insert(owner: UUID, investment: Investment): ProgressionAward {
         val order = investment.order
         db.prepareStatement("""
             INSERT INTO startup_investments
@@ -83,6 +88,15 @@ internal class JdbcVentures(private val db: Connection, private val game: UUID) 
             it.setObject(2, game)
             check(it.executeUpdate() == 1)
         }
+        val equity = calculatePortfolio(checkNotNull(db.readPortfolio(owner, game))).equityUsd
+        val award = AchievementEngine(db, owner).startupInvestment(equity)
+        db.prepareStatement("UPDATE startup_investments SET progression_data = ?::jsonb WHERE simulation_id = ? AND id = ?").use {
+            it.setString(1, Json.encodeToString(award))
+            it.setObject(2, game)
+            it.setObject(3, investment.id)
+            check(it.executeUpdate() == 1)
+        }
+        return award
     }
 
     override fun publish(template: StartupTemplate, day: Int) {

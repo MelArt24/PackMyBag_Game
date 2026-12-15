@@ -1,5 +1,7 @@
 package com.am24.ventures
 
+import com.am24.progression.ProgressionAward
+
 import com.am24.game.config.*
 import com.am24.game.market.GlobalTrend
 import com.am24.game.market.Trend
@@ -46,7 +48,7 @@ class VenturesTest {
             val start = last - (last - 13) % 3
             val window = offer.copy(template = StartupConfig.templates.first { it.category == category },
                 from = start, until = start + 2)
-            val entry = invest(run.copy(day = last), listOf(window), order.copy(day = last)) {}
+            val entry = invest(run.copy(day = last), listOf(window), order.copy(day = last)) { null }
             assertEquals(60, entry.maturity)
             assertFalse(window.available(last + 1))
             val funded = window.copy(investment = entry)
@@ -97,7 +99,11 @@ class VenturesTest {
         assertFailsWith<GameError> { parse("100.000") }
         val input = parse("3000")
         var writes = 0
-        val entry = invest(run, listOf(offer), input) { writes++ }
+        val award = ProgressionAward(emptyList(), 20, 1, 2, 100)
+        val entry = invest(run, listOf(offer), input) {
+            writes++
+            award
+        }
         val funded = offer.copy(investment = entry)
         val view = overview(run, listOf(funded))
         assertNull(view.offer)
@@ -110,12 +116,13 @@ class VenturesTest {
         val history = listOf(offer.copy(investment = funded.resolve(run.seed, 17)))
         val archived = run.copy(active = false, day = 20)
         assertNull(overview(archived, listOf(offer)).offer)
-        val replay = invest(archived, history, parse("3000.00")) { writes++ }
+        val replay = invest(archived, history, parse("3000.00")) { writes++; null }
         assertEquals(entry.receipt(offer.template), replay.receipt(offer.template))
+        assertEquals(award, replay.progression)
         assertEquals(1, writes)
-        assertEquals("REQUEST_ID_REUSED", assertFailsWith<GameError> { invest(run, history, order) {} }.code)
+        assertEquals("REQUEST_ID_REUSED", assertFailsWith<GameError> { invest(run, history, order) { null } }.code)
         assertEquals("OFFER_UNAVAILABLE", assertFailsWith<GameError> {
-            invest(run, listOf(funded), order.copy(request = UUID.randomUUID())) {}
+            invest(run, listOf(funded), order.copy(request = UUID.randomUUID())) { null }
         }.code)
     }
 }

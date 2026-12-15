@@ -3,7 +3,10 @@ package com.am24.trading
 import com.am24.simulation.lockSimulation
 import com.am24.simulation.evaluateGameResult
 import com.am24.simulation.finishGame
-import com.am24.game.config.GameConfig
+import com.am24.progression.AchievementEngine
+import com.am24.progression.ProgressionAward
+import com.am24.progression.completionXp
+import kotlinx.serialization.json.Json
 import com.am24.portfolio.calculatePortfolio
 import com.am24.portfolio.readPortfolio
 import kotlinx.coroutines.ensureActive
@@ -47,11 +50,19 @@ internal data class TradeHolding(val quantity: BigDecimal, val averageCostUsd: B
 internal class TradingTransaction(private val connection: Connection) {
     fun lockSimulation(id: UUID) = connection.lockSimulation(id)
 
-    fun checkEarlyDefeat(owner: UUID, game: UUID, day: Int, cash: BigDecimal) {
-        if (cash > GameConfig.earlyDefeatMaximumUsd) return
+    fun applyProgression(owner: UUID, trade: ExecutedTrade): ProgressionAward {
+        val game = trade.simulationId
         val equity = calculatePortfolio(checkNotNull(connection.readPortfolio(owner, game))).equityUsd
-        val status = evaluateGameResult(day, equity, dayResolved = false) ?: return
-        connection.finishGame(game, status, equity)
+        evaluateGameResult(trade.gameDay, equity, dayResolved = false)?.let { status ->
+            connection.finishGame(game, status, equity, completionXp(status, trade.gameDay, dayResolved = false))
+        }
+        val award = AchievementEngine(connection, owner).trade(equity, trade.side == TradeSide.BUY)
+        connection.prepareStatement("UPDATE transactions SET progression_data = ?::jsonb WHERE id = ?").use {
+            it.setString(1, Json.encodeToString(award))
+            it.setObject(2, trade.transactionId)
+            check(it.executeUpdate() == 1)
+        }
+        return award
     }
 
     fun findTradeAsset(simulationId: UUID, assetId: UUID): TradeAsset? {
@@ -66,15 +77,19 @@ internal class TradingTransaction(private val connection: Connection) {
         }
     }
 
-    fun findExecution(simulationId: UUID, requestId: UUID): ExecutedTrade? {
+    fun findExecution(simulationId: UUID, requestId: UUID): TradeExecution? {
         val sql = """
-            SELECT $executionColumns FROM transactions
+            SELECT $executionColumns, progression_data FROM transactions
             WHERE simulation_id = ? AND client_request_id = ?
         """.trimIndent()
         return connection.prepareStatement(sql).use { statement ->
             statement.setObject(1, simulationId)
             statement.setObject(2, requestId)
-            statement.executeQuery().use { rows -> if (rows.next()) rows.readExecution() else null }
+            statement.executeQuery().use { rows ->
+                if (!rows.next()) return null
+                TradeExecution(rows.readExecution(), replayed = true,
+                    progression = rows.getString("progression_data")?.let { Json.decodeFromString<ProgressionAward>(it) })
+            }
         }
     }
 

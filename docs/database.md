@@ -28,8 +28,8 @@ SELECT count(*), sum(xp_reward) FROM achievements; -- 10, 360
 
 [Server configuration](../backend/src/main/kotlin/game/config) defines
 balance, difficulty, events, startup templates and completion XP.
-The legacy achievement evaluator still uses simulator codes. Seeding
-definitions alone does not enable game achievement awards.
+The game evaluator uses the ten achievement codes in the game seed.
+The simulator achievement seed applies to the legacy database.
 
 PostgreSQL is authoritative. The transaction protocols below specify
 required backend behavior. The current [API](api.md) still describes
@@ -102,7 +102,7 @@ ensure completeness, authorize actions and serialize state changes.
 
 1. **Start game.** In one transaction create an ACTIVE Day 1 run with
    $10,000 cash, fresh seed and initialized trends. Populate every market
-   entry and Day 0 price from the catalog. Insert the Day 0 cash snapshot. Achievement evaluation is deferred.
+   entry and Day 0 price from the catalog. Insert the Day 0 cash snapshot and evaluate New Beginning.
    Handle competing starts using the active-run unique index.
 2. **Lock and replay.** Begin a transaction and select the requested
    simulation_runs row by ID and authenticated owner FOR UPDATE. Use this
@@ -162,8 +162,12 @@ valuation. The signed effect_pct is the applied event component after
 difficulty scaling and before the combined daily price cap. Bankruptcy
 stores -1 and marks the market entry BANKRUPT. Expenses store the actual
 cash debit. Events, closing snapshots, cash, prices and reports commit
-atomically with startup settlements, offers and game completion. Completion
-records zero XP pending progression integration.
+atomically with startup settlements, offers, game completion and progression
+awards. Apply [migration 005](../database/migrations/005_player_progression.sql)
+to existing game databases before deploying the progression backend.
+`transactions.progression_data` and `startup_investments.progression_data`
+store the original operation award for replay. Earlier executions keep
+NULL receipts and earlier game results keep their recorded completion XP.
 
 Trading, portfolio valuations and startup payouts use HALF_UP.
 Templates may repeat after an intervening offer. The investment request

@@ -7,7 +7,10 @@ import com.am24.game.events.RandomEventEngine
 import com.am24.game.market.MarketSimulationEngine
 import com.am24.game.market.MarketState
 import com.am24.portfolio.ClosingEquity
+import com.am24.progression.ProgressionAward
 import com.am24.ventures.*
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import java.math.BigDecimal
 import java.util.UUID
@@ -27,6 +30,9 @@ internal data class DailyReport(
     val event: EventReport? = null,
     val startupOutcomes: List<CompletedInvestment> = emptyList(),
     val gameResult: GameResult? = null,
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val progression: ProgressionAward? = null,
 )
 
 @Serializable
@@ -49,6 +55,8 @@ internal interface DayTransaction {
     fun market(run: LockedSimulation): MarketState
     fun closeMarket(close: DayClose, run: LockedSimulation): ClosingEquity
     fun finish(run: LockedSimulation, status: FinalStatus, equity: BigDecimal): GameResult
+    fun award(run: LockedSimulation, equity: BigDecimal, successfulVenture: Boolean,
+              status: FinalStatus?, completionXp: Int): ProgressionAward
     fun save(report: DailyReport)
 }
 
@@ -85,6 +93,8 @@ internal fun DayTransaction.advance(owner: UUID, game: UUID, request: UUID, expe
             ventures.publish(template, entering)
         }
     }
+    val progression = award(run, equity.value, outcomes.any { it.outcome == "SUCCESS" },
+        finalStatus, gameResult?.completionXp ?: 0)
     val completed = DifficultyConfig.forDay(run.day)
     val next = DifficultyConfig.forDay(entering)
     val result = DailyReport(
@@ -93,7 +103,7 @@ internal fun DayTransaction.advance(owner: UUID, game: UUID, request: UUID, expe
         next.name, completed != next,
         event?.let { EventReport(it.type.name, it.ticker, it.sector?.name,
             it.effectRate?.toPlainString(), it.cashLossUsd?.toPlainString()) },
-        outcomes, gameResult,
+        outcomes, gameResult, progression,
     )
     save(result)
     return result

@@ -81,7 +81,10 @@ class SimulationDatabaseTest {
     fun nextDayApiAndAtomicity() = withDatabase { pool ->
         pool.execute(Files.readString(Path.of("../database/packmybag_seed.sql")))
         val owner = UUID.randomUUID()
-        pool.execute("INSERT INTO users (id,nickname,email,password_hash) VALUES ('$owner','Owner','test@example.com','unused')")
+        pool.execute("""
+            INSERT INTO users (id,nickname,email,password_hash) VALUES ('$owner','Owner','test@example.com','unused');
+            INSERT INTO user_progress (user_id) VALUES ('$owner');
+        """.trimIndent())
         val game = assertNotNull(SimulationRepository(pool).create(owner) { 42L }).id
         val tokens = AccessTokens(testSigningConfig())
         val token = tokens.issue(owner, UUID.randomUUID(), Instant.now())
@@ -158,6 +161,9 @@ class SimulationDatabaseTest {
             val finalBody = finalResponse.bodyAsText()
             val finalReport = Json.decodeFromString<DailyReport>(finalBody)
             assertEquals("LOST", finalReport.gameResult?.status)
+            assertEquals(30, finalReport.gameResult?.completionXp)
+            assertEquals(80, finalReport.progression?.gainedXp)
+            assertEquals("100", pool.read("SELECT total_xp FROM user_progress WHERE user_id = '$owner'"))
             assertEquals(60, finalReport.completedDay)
             assertEquals(60, finalReport.currentDay)
             assertEquals(finalBody, next(finalKey, 60).bodyAsText())
@@ -175,7 +181,10 @@ class SimulationDatabaseTest {
         pool.execute(Files.readString(Path.of("../database/packmybag_seed.sql")))
         val owner = UUID.randomUUID()
         val other = UUID.randomUUID()
-        pool.execute("INSERT INTO users (id,nickname,email,password_hash) VALUES ('$owner','Owner','test@example.com','unused')")
+        pool.execute("""
+            INSERT INTO users (id,nickname,email,password_hash) VALUES ('$owner','Owner','test@example.com','unused');
+            INSERT INTO user_progress (user_id) VALUES ('$owner');
+        """.trimIndent())
         val games = SimulationRepository(pool)
         val game = assertNotNull(games.create(owner) { 42L }).id
         val asset = UUID.fromString(pool.read("SELECT id FROM assets ORDER BY ticker LIMIT 1"))
@@ -235,7 +244,7 @@ class SimulationDatabaseTest {
             INSERT INTO users (id, nickname, email, password_hash)
             VALUES ('$owner', 'Owner', 'owner@example.com', 'unused'),
                    ('$other', 'Other', 'other@example.com', 'unused');
-            INSERT INTO user_progress (user_id, total_xp) VALUES ('$owner', 42);
+            INSERT INTO user_progress (user_id, total_xp) VALUES ('$owner', 42), ('$other', 0);
             INSERT INTO achievements (code, name, description, icon_key)
             VALUES ('test', 'Test', 'Test', 'test');
             INSERT INTO user_achievements (user_id, achievement_id)
@@ -252,10 +261,10 @@ class SimulationDatabaseTest {
         assertNull(repository.findActive(owner))
 
         val archivedSql = "SELECT row_to_json(s)::text FROM simulation_runs s WHERE ended_at IS NOT NULL"
-        val progressSql = "SELECT row_to_json(p)::text FROM user_progress p"
-        val achievementSql = "SELECT row_to_json(a)::text FROM user_achievements a"
+        val progressSql = "SELECT total_xp::text FROM user_progress WHERE user_id = '$owner'"
+        val achievementSql = """SELECT row_to_json(ua)::text FROM user_achievements ua
+            JOIN achievements a ON a.id = ua.achievement_id WHERE a.code = 'test'"""
         val archived = pool.read(archivedSql)
-        val progress = pool.read(progressSql)
         val achievement = pool.read(achievementSql)
 
         assertFailsWith<IllegalStateException> { repository.create(owner) { 1L } }
@@ -305,11 +314,19 @@ class SimulationDatabaseTest {
 
         assertNull(repository.findActive(other))
         val otherActive = assertNotNull(repository.create(other) { 2L })
-        assertEquals(otherActive, repository.findActive(other))
+        assertEquals(otherActive.copy(progression = null), repository.findActive(other))
         pool.execute("UPDATE simulation_runs SET cash_balance_usd = 0 WHERE id = '${active.id}'")
         assertEquals(active.copy(cashBalanceUsd = BigDecimal("0.00")), repository.findActive(owner))
         assertEquals(archived, pool.read(archivedSql))
-        assertEquals(progress, pool.read(progressSql))
+        assertEquals("62", pool.read(progressSql))
+        val newBeginning = """SELECT ua.unlocked_at::text FROM user_achievements ua JOIN achievements a
+            ON a.id = ua.achievement_id WHERE ua.user_id = '$owner' AND a.code = 'NEW_BEGINNING'"""
+        val unlockedAt = assertNotNull(pool.read(newBeginning))
+        pool.execute("""UPDATE simulation_runs SET status = 'LOST', ended_at = now(),
+            final_value_usd = 0, completion_xp = 0 WHERE id = '${active.id}'""")
+        assertEquals(0, assertNotNull(repository.create(owner) { 3L }).progression?.gainedXp)
+        assertEquals("62", pool.read(progressSql))
+        assertEquals(unlockedAt, pool.read(newBeginning))
         assertEquals(achievement, pool.read(achievementSql))
 
         val failure = assertFailsWith<SQLException> {

@@ -1,116 +1,57 @@
 package com.am24.progression
 
 import com.am24.progression.AchievementCode.*
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.runBlocking
-import java.time.Clock
-import java.time.Duration
+import com.am24.simulation.FinalStatus.*
 import java.time.Instant
-import java.time.ZoneOffset.UTC
-import java.util.UUID
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
-import kotlin.test.assertTrue
+import kotlin.test.*
 
 class AchievementEngineTest {
-    private val user = UUID.randomUUID()
-    private val now = Instant.parse("2026-12-09T12:00:00Z")
-    private val store = FakeStore()
-    private var active = valuation("100") to now
-    private val engine = AchievementEngine(store, { active },
-        Clock.fixed(now, UTC))
-
-    @Test
-    fun firstSimulationAwardsOnlyOnceAndProgressSurvivesReplacement() = runBlocking {
-        engine.simulationCreated(user)
-        engine.simulationCreated(user)
-        assertEquals(20, engine.refresh(user).progress.totalXp)
-
-        active = valuation("100") to now.minus(Duration.ofDays(7))
-        assertEquals(120, engine.refresh(user).progress.totalXp)
-        active = valuation("100") to now
-        assertEquals(120, engine.refresh(user).progress.totalXp)
-        assertEquals(setOf(ACCOUNT_OPENED.name, PATIENT_INVESTOR.name), store.unlockedCodes())
-    }
-
-    @Test
-    fun refreshRecoversAccountHistoryAndMultiplePerformanceThresholds() = runBlocking {
-        store.runs = listOf(listOf("BUY") + List(23) { "SELL" }, List(26) { "BUY" })
-        active = valuation("125") to now
-        val refreshed = engine.refresh(user)
-        assertEquals(1270, refreshed.progress.totalXp)
-        assertEquals(8, refreshed.unlockedAchievements)
-        engine.tradeCommitted(user)
-        assertEquals(1270, engine.refresh(user).progress.totalXp)
-    }
-
-    @Test
-    fun snapshotChecksDurationAndPerformance() = runBlocking {
-        val startedAt = now.minus(Duration.ofDays(30))
-        engine.snapshotCaptured(user, startedAt, valuation("100"))
-        assertEquals(setOf(PATIENT_INVESTOR.name, LONG_TERM_INVESTOR.name), store.unlockedCodes())
-        engine.snapshotCaptured(user, startedAt, valuation("125"))
-        assertEquals(1200, store.readProgression(user).progress.totalXp)
-    }
-
-    @Test
-    fun failedAwardSurfacesToExplicitRefreshAndCanBeRecovered() = runBlocking {
-        store.runs = listOf(listOf("BUY", "SELL"))
-        store.failBeforeCommit = true
-        assertFailsWith<IllegalStateException> { engine.refresh(user) }
-        assertEquals(0, store.readProgression(user).progress.totalXp)
-        assertTrue(store.unlockedCodes().isEmpty())
-        store.failBeforeCommit = false
-        assertEquals(120, engine.refresh(user).progress.totalXp)
-    }
-
-    @Test
-    fun concurrentRefreshesAwardEachCodeOnce() = runBlocking {
-        store.runs = listOf(listOf("BUY", "SELL"))
-        val results = List(8) { async(Dispatchers.Default) { engine.refresh(user) } }.awaitAll()
-        assertTrue(results.all { it.progress.totalXp == 120 })
-        assertEquals(setOf(ACCOUNT_OPENED.name, FIRST_STEPS.name, FIRST_SALE.name), store.unlockedCodes())
-    }
-
-    private class FakeStore : ProgressionStore {
-        var runs: List<List<String>> = emptyList()
-        var inactive: Set<AchievementCode> = emptySet()
-        var failBeforeCommit = false
-        private val unlocked = mutableMapOf<AchievementCode, Achievement>()
-        private var totalXp = 0
-
-        override fun readActivity(userId: UUID): AccountActivity {
-            val sides = runs.flatten()
-            return AccountActivity(runs.isNotEmpty(), sides.count { it == "BUY" }, sides.count { it == "SELL" })
-        }
-
-        @Synchronized
-        override fun readProgression(userId: UUID) =
-            AccountProgression(userId, "Investor", "investor@example.test", Instant.EPOCH,
-                calculateLevelProgress(totalXp), unlocked.values.toList())
-
-        override suspend fun unlock(userId: UUID, candidates: Set<AchievementCode>): List<Achievement> = synchronized(this) {
-            val new = (candidates - inactive - unlocked.keys).associateWith { code ->
-                val xp = when (code) {
-                    ACCOUNT_OPENED, LONG_VIEW -> 20
-                    FIRST_STEPS, FIRST_SALE, REALITY_CHECK -> 50
-                    ACTIVE_TRADER, DIVERSIFIED, INTO_THE_GREEN, PATIENT_INVESTOR -> 100
-                    PORTFOLIO_BUILDER, BULL_RIDER -> 200
-                    MARKET_VETERAN -> 250
-                    LONG_TERM_INVESTOR -> 300
-                    MARKET_MASTER -> 500
-                }
-                Achievement(code.name, code.name, "", xp, code.name, null, Instant.EPOCH)
+    private val equity = "10000.00".toBigDecimal()
+    private val unlocked = mutableSetOf<AchievementCode>()
+    private var xp = 0
+    private val engine = AchievementEngine { candidates, completionXp ->
+        val awards = candidates.filter(unlocked::add).map { code ->
+            val reward = when (code) {
+                TRADER, SUCCESSFUL_VENTURE -> 30
+                SURVIVOR, GAME_COMPLETED -> 50
+                FIRST_VICTORY -> 100
+                else -> 20
             }
-            check(!failBeforeCommit) { "Injected commit failure" }
-            unlocked.putAll(new)
-            totalXp += new.values.sumOf { it.xpReward }
-            new.values.toList()
+            Achievement(code.name, code.name, "", reward, "", null, Instant.EPOCH)
         }
+        progressionAward(xp, awards, completionXp).also { xp = it.totalXp }
+    }
 
-        fun unlockedCodes() = unlocked.values.map { it.code }.toSet()
+    @Test
+    fun allTenAchievementsAndLevelsPersistAcrossRuns() {
+        assertEquals(20, engine.gameCreated().gainedXp)
+        assertEquals(0, engine.trade(equity, boughtShares = false).gainedXp)
+        assertEquals(20, engine.trade(equity, boughtShares = true).gainedXp)
+        assertEquals(0, engine.trade(equity, boughtShares = true).gainedXp)
+        assertEquals(20, engine.trade("10500.00".toBigDecimal(), boughtShares = false).gainedXp)
+        assertEquals(20, engine.startupInvestment(equity).gainedXp)
+        val milestone = engine.dayClosed(24, equity, false, null, 0)
+        assertEquals(1, milestone.previousLevel)
+        assertEquals(2, milestone.level)
+        assertEquals(110, milestone.totalXp)
+        assertEquals(50, engine.dayClosed(48, equity, false, null, 0).gainedXp)
+        assertEquals(50, engine.dayClosed(49, "9000.00".toBigDecimal(), true, null, 0).gainedXp)
+        assertEquals(250, engine.dayClosed(60, equity, false, WON, 100).gainedXp)
+        assertEquals(AchievementCode.entries.toSet(), unlocked)
+        assertEquals(460, xp)
+
+        val newRun = engine.gameCreated()
+        assertEquals(0, newRun.gainedXp)
+        assertTrue(newRun.newlyUnlockedAchievements.isEmpty())
+        assertEquals(3, newRun.previousLevel)
+        assertEquals(460, newRun.totalXp)
+        assertEquals(30, engine.dayClosed(60, equity, false, LOST, 30).gainedXp)
+    }
+
+    @Test
+    fun earlyDefeatDoesNotUnlockNextDayOrCompletion() {
+        val result = engine.dayClosed(24, "100.00".toBigDecimal(), false, LOST, 0)
+        assertEquals(listOf(FIRST_LOSS.name), result.newlyUnlockedAchievements.map { it.code })
+        assertEquals(20, result.gainedXp)
     }
 }

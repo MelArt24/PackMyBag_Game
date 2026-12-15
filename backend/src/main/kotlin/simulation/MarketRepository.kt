@@ -3,6 +3,8 @@ package com.am24.simulation
 import com.am24.game.events.GameEvent
 import com.am24.game.config.Sector
 import com.am24.portfolio.ClosingEquity
+import com.am24.progression.AchievementEngine
+import com.am24.progression.completionXp
 import com.am24.portfolio.capturePortfolio
 import com.am24.game.config.GameConfig
 import com.am24.game.config.RiskLevel
@@ -207,9 +209,13 @@ private class JdbcDay(private val db: Connection, private val game: UUID) : DayT
     }
 
     override fun finish(run: LockedSimulation, status: FinalStatus, equity: BigDecimal): GameResult {
-        db.finishGame(game, status, equity)
+        db.finishGame(game, status, equity, completionXp(status, run.day, dayResolved = true))
         return db.readGameResult(run.userId, game, pendingDailyReport = true)
     }
+
+    override fun award(run: LockedSimulation, equity: BigDecimal, successfulVenture: Boolean,
+                       status: FinalStatus?, completionXp: Int) =
+        AchievementEngine(db, run.userId).dayClosed(run.day, equity, successfulVenture, status, completionXp)
 
     override fun save(report: DailyReport) {
         if (report.gameResult == null) {

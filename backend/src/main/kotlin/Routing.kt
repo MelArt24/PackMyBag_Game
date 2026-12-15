@@ -13,7 +13,7 @@ import com.am24.login.loginRoutes
 import com.am24.logout.LogoutRepository
 import com.am24.logout.LogoutService
 import com.am24.logout.logoutRoutes
-import com.am24.progression.AchievementEngine
+import com.am24.progression.ProgressionService
 import com.am24.progression.ProgressionRepository
 import com.am24.progression.progressionRoutes
 import com.am24.refresh.RefreshRepository
@@ -48,7 +48,7 @@ fun Application.configureRouting() {
     val loginService = LoginService(LoginRepository(pool), accessTokens)
     val refreshService = RefreshService(RefreshRepository(pool), accessTokens)
     val logoutService = LogoutService(LogoutRepository(pool))
-    val achievements = AchievementEngine(ProgressionRepository(pool))
+    val progression = ProgressionService(ProgressionRepository(pool))
     val simulationService = SimulationService(SimulationRepository(pool))
     val transactionHistory = TransactionHistoryRepository(pool)
 
@@ -63,7 +63,7 @@ fun Application.configureRouting() {
         portfolioRoutes(portfolio::find)
         portfolioHistoryRoutes(portfolio::history)
         transactionHistoryRoutes(transactionHistory::findPage)
-        progressionRoutes(achievements::refresh)
+        progressionRoutes(progression::read)
     }
 }
 
