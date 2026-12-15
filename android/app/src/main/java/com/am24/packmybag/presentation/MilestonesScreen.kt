@@ -43,6 +43,7 @@ import com.am24.packmybag.presentation.progression.achievementColor
 import com.am24.packmybag.presentation.progression.achievementIcon
 import com.am24.packmybag.ui.theme.CodaFontFamily
 import com.am24.packmybag.ui.theme.PackMyBagTheme
+import com.am24.packmybag.ui.theme.lightBlue
 import com.am24.packmybag.ui.theme.unlockedGrey
 
 @Composable
@@ -93,6 +94,7 @@ internal fun MilestonesScreen(
                     LinearProgressIndicator(
                         progress = { progress.levelProgress.toFloat() },
                         modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        color = lightBlue,
                     )
                     Text(stringResource(R.string.progression_level_xp, progress.xpIntoLevel, progress.xpRequiredForLevel))
                 }

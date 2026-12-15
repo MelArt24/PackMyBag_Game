@@ -10,7 +10,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -22,6 +21,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.am24.packmybag.R
 import com.am24.packmybag.domain.ProgressionProblem
+import com.am24.packmybag.presentation.elements.GameIcon
+import com.am24.packmybag.presentation.elements.gameShape
+import com.am24.packmybag.presentation.elements.gameSurface
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 
@@ -90,10 +92,7 @@ internal fun AchievementNotificationHost(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Icon(
-                        painterResource(achievement?.let { achievementIcon(it.iconKey) } ?: R.drawable.ic_stocks),
-                        contentDescription = null, tint = accent, modifier = Modifier.size(32.dp),
-                    )
+                    GameIcon(achievement?.let { achievementIcon(it.iconKey) } ?: R.drawable.ic_stocks, accent)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             stringResource(if (achievement == null) R.string.progression_level_up else R.string.progression_unlocked_banner),
@@ -114,6 +113,8 @@ internal fun AchievementNotificationHost(
                 modifier = Modifier.fillMaxWidth().statusBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 8.dp)
                     .semantics { liveRegion = LiveRegionMode.Polite },
+                shape = gameShape,
+                colors = CardDefaults.elevatedCardColors(containerColor = gameSurface),
                 content = { content() },
             )
         }

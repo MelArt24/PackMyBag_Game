@@ -13,6 +13,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.am24.packmybag.R
+import com.am24.packmybag.presentation.elements.GameAction
+import com.am24.packmybag.presentation.elements.GameSection
+import com.am24.packmybag.presentation.elements.gameShape
+import com.am24.packmybag.presentation.elements.gameSurface
 import com.am24.packmybag.data.game.*
 import java.math.BigDecimal
 import java.text.DecimalFormatSymbols
@@ -41,7 +45,7 @@ internal fun VenturesScreen(model: VenturesViewModel, state: GameUiState) {
             }
         }
 
-        Text(stringResource(R.string.venture_active), style = MaterialTheme.typography.titleMedium)
+        GameSection(stringResource(R.string.venture_active))
         if (overview.active.isEmpty()) Text(stringResource(R.string.venture_no_active))
         overview.active.forEach { investment ->
             GamePanel {
@@ -55,7 +59,7 @@ internal fun VenturesScreen(model: VenturesViewModel, state: GameUiState) {
             }
         }
 
-        Text(stringResource(R.string.venture_history), style = MaterialTheme.typography.titleMedium)
+        GameSection(stringResource(R.string.venture_history))
         if (overview.completed.isEmpty()) Text(stringResource(R.string.venture_no_history))
         overview.completed.sortedByDescending { it.investment.maturityDay }.forEach { result ->
             GamePanel {
@@ -94,9 +98,7 @@ private fun OfferPanel(
             ))
         }
         restriction?.let { Text(stringResource(it)) }
-        Button(onClick = { showDialog = true }, enabled = enabled && restriction == null) {
-            Text(stringResource(R.string.venture_invest))
-        }
+        GameAction(R.string.venture_invest, { showDialog = true }, enabled && restriction == null)
     }
     if (showDialog && restriction == null) {
         StartupInvestmentDialog(offer, terms, overview.cashBalanceUsd, enabled, { showDialog = false }) { input ->
@@ -120,13 +122,17 @@ private fun StartupInvestmentDialog(
     val invalid = input.isNotBlank() && amount == null
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.venture_invest_in, offer.name)) },
+        containerColor = gameSurface,
+        shape = gameShape,
+        title = { GameSection(stringResource(R.string.venture_invest_in, offer.name)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.venture_lock_notice))
                 GameMetric(R.string.game_cash, usd(cash))
                 OutlinedTextField(
                     value = input,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = gameShape,
                     onValueChange = { if (it.length <= 16) input = it },
                     label = { Text(stringResource(R.string.venture_amount)) },
                     supportingText = {
@@ -146,7 +152,7 @@ private fun StartupInvestmentDialog(
             }
         },
         confirmButton = {
-            Button(onClick = { amount?.let(onInvest) }, enabled = enabled && amount != null) {
+            Button(onClick = { amount?.let(onInvest) }, enabled = enabled && amount != null, shape = gameShape) {
                 Text(stringResource(R.string.venture_invest))
             }
         },

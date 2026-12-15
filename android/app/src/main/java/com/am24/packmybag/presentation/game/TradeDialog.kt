@@ -14,8 +14,15 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.am24.packmybag.R
+import com.am24.packmybag.presentation.elements.GameSection
+import com.am24.packmybag.presentation.elements.gameShape
+import com.am24.packmybag.presentation.elements.gameSurface
 import com.am24.packmybag.data.game.MarketAsset
 import com.am24.packmybag.data.game.TradeSide
+import com.am24.packmybag.ui.theme.buttonGreen
+import com.am24.packmybag.ui.theme.buttonRed
+import com.am24.packmybag.ui.theme.buttonTextGreen
+import com.am24.packmybag.ui.theme.buttonTextRed
 import java.math.BigDecimal
 import java.text.DecimalFormatSymbols
 import java.text.NumberFormat
@@ -41,8 +48,10 @@ internal fun TradeDialog(
     val action = if (buying) R.string.market_buy else R.string.market_sell
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = gameSurface,
+        shape = gameShape,
         title = {
-            Text(stringResource(
+            GameSection(stringResource(
                 if (buying) R.string.trade_buy_ticker else R.string.trade_sell_ticker, asset.ticker,
             ))
         },
@@ -52,6 +61,8 @@ internal fun TradeDialog(
                 else GameMetric(R.string.trade_available_quantity, quantityText(held))
                 OutlinedTextField(
                     value = input,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = gameShape,
                     onValueChange = { if (it.length <= 64) input = it },
                     label = { Text(stringResource(R.string.market_quantity)) },
                     singleLine = true,
@@ -94,7 +105,15 @@ internal fun TradeDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { quantity?.let(onConfirm) }, enabled = valid) { Text(stringResource(action)) }
+            Button(
+                onClick = { quantity?.let(onConfirm) },
+                enabled = valid,
+                shape = gameShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (buying) buttonGreen else buttonRed,
+                    contentColor = if (buying) buttonTextGreen else buttonTextRed,
+                ),
+            ) { Text(stringResource(action)) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.trade_cancel)) } },
     )

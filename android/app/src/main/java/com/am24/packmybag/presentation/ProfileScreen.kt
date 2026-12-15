@@ -156,7 +156,10 @@ internal fun ProfileScreen(
         }
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             ProgressionStatus(progression.refreshing, progression.profileProblem, onRefreshProgression)
-            OutlinedButton(onClick = onNavigateToMilestones, modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(
+                onClick = onNavigateToMilestones,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+            ) {
                 Text(stringResource(R.string.achievements_title))
             }
             OutlinedButton(

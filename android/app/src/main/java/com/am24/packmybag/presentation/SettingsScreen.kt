@@ -10,6 +10,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import com.am24.packmybag.R
+import com.am24.packmybag.presentation.elements.GameTitle
+import com.am24.packmybag.presentation.elements.gameShape
 
 @Composable
 fun SettingsScreen(
@@ -20,9 +22,9 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(stringResource(R.string.profile_settings))
-        Button(onClick = onNavigateBack) {
-            Text("Back")
+        GameTitle(stringResource(R.string.profile_settings))
+        Button(onClick = onNavigateBack, shape = gameShape) {
+            Text(stringResource(R.string.game_back))
         }
     }
 }

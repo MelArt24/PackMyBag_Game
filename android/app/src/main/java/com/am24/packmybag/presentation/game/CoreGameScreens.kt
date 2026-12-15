@@ -6,10 +6,20 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import com.am24.packmybag.ui.theme.lightBlue
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.am24.packmybag.R
+import com.am24.packmybag.presentation.elements.GameAction
+import com.am24.packmybag.presentation.elements.GameIcon
+import com.am24.packmybag.presentation.elements.GameSection
+import com.am24.packmybag.presentation.elements.GameTitle
+import com.am24.packmybag.presentation.elements.GameValue
+import com.am24.packmybag.presentation.elements.gameDivider
+import com.am24.packmybag.presentation.elements.gameShape
+import com.am24.packmybag.presentation.elements.gameSurface
 import com.am24.packmybag.data.game.DailyReport
 import com.am24.packmybag.data.game.EventReport
 import java.math.BigDecimal
@@ -26,7 +36,7 @@ private const val gameDays = 60
 @Composable
 internal fun StartGameScreen(enabled: Boolean, onStart: () -> Unit, onProfile: () -> Unit) {
     GamePage {
-        Text(stringResource(R.string.start_game), style = MaterialTheme.typography.headlineMedium)
+        GameTitle(stringResource(R.string.start_game))
         GamePanel {
             GameMetric(R.string.game_starting_capital, usd(startingCapital))
             GameMetric(R.string.game_victory_target, usd(victoryTarget))
@@ -34,31 +44,27 @@ internal fun StartGameScreen(enabled: Boolean, onStart: () -> Unit, onProfile: (
         }
         Text(stringResource(R.string.game_start_rules))
         Text(stringResource(R.string.game_end_rules, usd(victoryTarget), gameDays, usd(defeatThreshold)))
-        Button(onClick = onStart, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
-            Text(stringResource(R.string.start_game))
-        }
+        GameAction(R.string.start_game, onStart, enabled)
         TextButton(onClick = onProfile) { Text(stringResource(R.string.game_profile)) }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun HomeScreen(
     state: GameUiState,
     onNextDay: () -> Unit,
-    onMarket: () -> Unit,
     onPortfolio: () -> Unit,
+    onAsset: (String) -> Unit,
     onVentures: () -> Unit,
-    otherLinks: @Composable FlowRowScope.() -> Unit,
 ) {
     val game = state.game ?: return
     GamePage {
-        Text(stringResource(R.string.game_day, game.currentDay, game.maxDays), style = MaterialTheme.typography.headlineMedium)
+        GameTitle(stringResource(R.string.game_day, game.currentDay, game.maxDays))
         GameMetric(R.string.game_difficulty, gameLabel(game.difficulty))
-        GamePanel {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val portfolio = state.portfolio
             if (portfolio != null) {
-                GameMetric(R.string.game_equity, usd(portfolio.equityUsd))
+                GameValue(R.string.game_equity, usd(portfolio.equityUsd))
                 GameMetric(R.string.game_total_return, percent(portfolio.totalPnlPct))
                 GameMetric(R.string.game_cash, usd(portfolio.cashBalanceUsd))
                 GameMetric(R.string.game_stocks_value, usd(portfolio.holdingsValueUsd))
@@ -77,27 +83,34 @@ internal fun HomeScreen(
                 Text(stringResource(R.string.game_loading_portfolio))
             }
         }
-        GamePanel {
-            GameMetric(R.string.game_market_trend, gameLabel(game.marketTrend))
-            Text(stringResource(R.string.game_latest_news), style = MaterialTheme.typography.titleMedium)
-            val news = state.latestNews
-            val event = news?.event
-            if (event != null) {
-                Text(stringResource(R.string.game_event_day, news.completedDay))
-                EventDetails(event)
-            } else {
-                Text(stringResource(R.string.game_no_news))
+        GameAction(R.string.game_next_day, onNextDay, state.canMutate)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            GameSection(stringResource(R.string.portfolio_holdings), Modifier.weight(1f))
+            TextButton(onClick = onPortfolio) { Text(stringResource(R.string.game_portfolio), color = lightBlue) }
+        }
+        state.portfolio?.let { portfolio ->
+            if (portfolio.holdings.isEmpty()) Text(stringResource(R.string.portfolio_no_holdings))
+            portfolio.holdings.take(3).forEach { holding ->
+                HoldingRow(holding) { onAsset(holding.assetId) }
             }
         }
-        Button(onClick = onNextDay, enabled = state.canMutate, modifier = Modifier.fillMaxWidth()) {
-            Text(stringResource(R.string.game_next_day))
+        HorizontalDivider(color = gameDivider)
+        GameMetric(R.string.game_market_trend, gameLabel(game.marketTrend))
+        GameSection(stringResource(R.string.game_latest_news))
+        val news = state.latestNews
+        val event = news?.event
+        if (event != null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                GameIcon(R.drawable.ic_stocks, lightBlue, Modifier.size(56.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(stringResource(R.string.game_event_day, news.completedDay), color = lightBlue)
+                    EventDetails(event)
+                }
+            }
+        } else {
+            Text(stringResource(R.string.game_no_news))
         }
-        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(onClick = onMarket) { Text(stringResource(R.string.game_market)) }
-            TextButton(onClick = onPortfolio) { Text(stringResource(R.string.game_portfolio)) }
-            TextButton(onClick = onVentures) { Text(stringResource(R.string.game_ventures)) }
-        }
-        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), content = otherLinks)
+        TextButton(onClick = onVentures) { Text(stringResource(R.string.game_ventures), color = lightBlue) }
     }
 }
 
@@ -105,7 +118,9 @@ internal fun HomeScreen(
 internal fun DailyReportDialog(report: DailyReport, finished: Boolean, onContinue: () -> Unit) {
     AlertDialog(
         onDismissRequest = {},
-        title = { Text(stringResource(R.string.game_daily_report, report.completedDay)) },
+        containerColor = gameSurface,
+        shape = gameShape,
+        title = { GameSection(stringResource(R.string.game_daily_report, report.completedDay)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 report.equityUsd?.let { GameMetric(R.string.game_closing_equity, usd(it)) }
@@ -139,7 +154,7 @@ internal fun DailyReportDialog(report: DailyReport, finished: Boolean, onContinu
         },
         confirmButton = {
             TextButton(onClick = onContinue) {
-                Text(stringResource(if (finished) R.string.game_view_result else R.string.game_continue))
+                Text(stringResource(if (finished) R.string.game_view_result else R.string.game_continue), color = lightBlue)
             }
         },
     )
@@ -156,7 +171,7 @@ private fun EventDetails(event: EventReport) {
 
 @Composable
 internal fun GamePanel(content: @Composable ColumnScope.() -> Unit) {
-    Card(Modifier.fillMaxWidth()) {
+    Card(Modifier.fillMaxWidth(), shape = gameShape, colors = CardDefaults.cardColors(containerColor = gameSurface)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
     }
 }

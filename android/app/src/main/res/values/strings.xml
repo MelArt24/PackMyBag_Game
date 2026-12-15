@@ -201,4 +201,6 @@
     <string name="venture_partial_loss">Partial loss</string>
     <string name="venture_failure">Failure</string>
     <string name="venture_pnl">Profit or loss</string>
+    <string name="navigation_main">Home</string>
+    <string name="navigation_milestones">Milestones</string>
 </resources>

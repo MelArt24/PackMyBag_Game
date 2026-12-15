@@ -43,6 +43,7 @@ import java.text.NumberFormat
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import com.am24.packmybag.R
+import com.am24.packmybag.presentation.elements.GameSection
 import com.am24.packmybag.data.game.PricePoint
 import java.util.Currency
 import kotlin.math.roundToInt
@@ -57,7 +58,7 @@ internal fun HistoricalLineChart(
 ) {
     val points = remember(history, selected) { history.forPeriod(selected) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(stringResource(title), style = MaterialTheme.typography.titleMedium)
+        GameSection(stringResource(title))
         Row(
             Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),

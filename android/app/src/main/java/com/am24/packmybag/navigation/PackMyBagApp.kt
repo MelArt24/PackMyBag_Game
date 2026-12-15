@@ -7,7 +7,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.draw.rotate
+import androidx.navigation.NavDestination
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.ViewModelProvider
@@ -110,11 +113,21 @@ private fun GameNavigation(
     }
     val data = game.repository
 
-    Scaffold { padding ->
-        Column(Modifier.padding(padding)) {
-            if (nav.previousBackStackEntry != null && entry?.destination?.hasRoute<Settings>() == false) {
-                TextButton(onClick = { nav.popBackStack() }) { Text(stringResource(R.string.game_back)) }
+    val destination = entry?.destination
+    Scaffold(
+        bottomBar = {
+            if (gameId != null && destination != null) {
+                GameNavigationBar(destination, state.showResult) { route ->
+                    nav.navigate(route) {
+                        popUpTo(start) { saveState = true }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
+                }
             }
+        },
+    ) { padding ->
+        Column(Modifier.padding(padding)) {
             if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             state.error?.let {
                 val message = when (it) {
@@ -136,14 +149,30 @@ private fun GameNavigation(
                 }
                 Text(message, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error)
             }
-            if (state.retryPending) {
-                TextButton(onClick = game::retryMutation, enabled = !state.busy) { Text(stringResource(R.string.game_retry_request)) }
-            } else if (!state.synchronized || state.error != null || entry?.destination?.let {
-                    it.hasRoute<Market>() || it.hasRoute<Asset>() || it.hasRoute<Portfolio>() ||
-                        it.hasRoute<Ventures>() || it.hasRoute<Transactions>()
-                } == true
-            ) {
-                TextButton(onClick = game::refresh, enabled = !state.busy) { Text(stringResource(R.string.game_refresh)) }
+            val canGoBack = nav.previousBackStackEntry != null && destination?.hasRoute<Settings>() == false
+            val showRefresh = !state.synchronized || state.error != null || destination?.let {
+                it.hasRoute<Market>() || it.hasRoute<Asset>() || it.hasRoute<Portfolio>() ||
+                    it.hasRoute<Ventures>() || it.hasRoute<Transactions>()
+            } == true
+            if (canGoBack || state.retryPending || showRefresh) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (canGoBack) {
+                        TextButton(onClick = { nav.popBackStack() }) {
+                            Icon(painterResource(R.drawable.ic_chevron_right), null, Modifier.size(20.dp).rotate(180f))
+                            Text(stringResource(R.string.game_back))
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    if (state.retryPending) {
+                        TextButton(onClick = game::retryMutation, enabled = !state.busy) {
+                            Text(stringResource(R.string.game_retry_request))
+                        }
+                    } else if (showRefresh) {
+                        TextButton(onClick = game::refresh, enabled = !state.busy) {
+                            Text(stringResource(R.string.game_refresh))
+                        }
+                    }
+                }
             }
             NavHost(nav, startDestination = start, modifier = Modifier.weight(1f)) {
                 composable<StartGame> {
@@ -153,14 +182,10 @@ private fun GameNavigation(
                     HomeScreen(
                         state = state,
                         onNextDay = game::nextDay,
-                        onMarket = { nav.navigate(Market) },
                         onPortfolio = { nav.navigate(Portfolio) },
+                        onAsset = { nav.navigate(Asset(it)) },
                         onVentures = { nav.navigate(Ventures) },
-                    ) {
-                        TextButton(onClick = { nav.navigate(Transactions) }) { Text(stringResource(R.string.game_transactions)) }
-                        TextButton(onClick = { nav.navigate(Milestones) }) { Text(stringResource(R.string.achievements_title)) }
-                        TextButton(onClick = { nav.navigate(Profile) }) { Text(stringResource(R.string.game_profile)) }
-                    }
+                    )
                 }
                 composable<Market> {
                     if (gameId != null) AssetsScreen(session, gameId, state.revision, data) {
@@ -236,6 +261,43 @@ private fun GameNavigation(
         }
     }
     state.report?.let { DailyReportDialog(it, state.result != null, game::dismissReport) }
+}
+
+@Composable
+private fun GameNavigationBar(destination: NavDestination, finished: Boolean, onNavigate: (Any) -> Unit) {
+    NavigationBar {
+        NavigationBarItem(
+            selected = destination.hasRoute<Home>() || destination.hasRoute<Result>() ||
+                destination.hasRoute<StartGame>() || destination.hasRoute<Ventures>(),
+            onClick = { onNavigate(if (finished) Result else Home) },
+            icon = { Icon(painterResource(R.drawable.ic_home), null) },
+            label = { Text(stringResource(R.string.navigation_main)) },
+        )
+        NavigationBarItem(
+            selected = destination.hasRoute<Market>() || destination.hasRoute<Asset>(),
+            onClick = { onNavigate(Market) },
+            icon = { Icon(painterResource(R.drawable.ic_assets), null) },
+            label = { Text(stringResource(R.string.game_market)) },
+        )
+        NavigationBarItem(
+            selected = destination.hasRoute<Portfolio>() || destination.hasRoute<Transactions>(),
+            onClick = { onNavigate(Portfolio) },
+            icon = { Icon(painterResource(R.drawable.ic_home), null) },
+            label = { Text(stringResource(R.string.game_portfolio)) },
+        )
+        NavigationBarItem(
+            selected = destination.hasRoute<Milestones>(),
+            onClick = { onNavigate(Milestones) },
+            icon = { Icon(painterResource(R.drawable.ic_home), null) },
+            label = { Text(stringResource(R.string.navigation_milestones)) },
+        )
+        NavigationBarItem(
+            selected = destination.hasRoute<Profile>() || destination.hasRoute<Settings>(),
+            onClick = { onNavigate(Profile) },
+            icon = { Icon(painterResource(R.drawable.ic_home), null) },
+            label = { Text(stringResource(R.string.game_profile)) },
+        )
+    }
 }
 
 @Composable
