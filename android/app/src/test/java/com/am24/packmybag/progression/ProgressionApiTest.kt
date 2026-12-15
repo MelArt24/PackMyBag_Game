@@ -3,13 +3,10 @@
 import com.am24.packmybag.R
 import com.am24.packmybag.data.network.HttpResponse
 import com.am24.packmybag.data.progression.ProgressionApi
-import com.am24.packmybag.domain.ProgressionException
-import com.am24.packmybag.domain.ProgressionProblem
 import com.am24.packmybag.presentation.progression.achievementColor
 import com.am24.packmybag.presentation.progression.achievementIcon
 import java.time.Instant
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.json.Json
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -48,7 +45,7 @@ class ProgressionApiTest {
         assertEquals("A backend description.", item.description)
         assertEquals(20L, item.xpReward)
         assertEquals(R.drawable.ic_achievement_award, achievementIcon(item.iconKey))
-        assertEquals(R.drawable.ic_stocks, achievementIcon("achievement_long_view"))
+        assertEquals(R.drawable.ic_stocks, achievementIcon("achievement_into_the_green"))
         assertNull(achievementColor("broken"))
         assertNull(achievementColor("#FFEEDDCC"))
         assertEquals(0xFF7BBBE2L, achievementColor("#7bbbe2"))
@@ -56,7 +53,7 @@ class ProgressionApiTest {
 
     private val numbers = """"totalXp":20,"level":1,"currentLevelMinXp":0,"nextLevelMinXp":2147500000,
         "xpIntoLevel":20,"xpToNextLevel":80,"xpRequiredForLevel":100,
-        "levelProgress":0.2,"unlockedAchievements":1,"totalAchievements":2"""
-    private val locked = """{"code":"LONG_VIEW","name":"Long View","description":"A backend description.",
+        "levelProgress":0.2,"unlockedAchievements":1,"totalAchievements":10"""
+    private val locked = """{"code":"FIRST_PROFIT","name":"First Profit","description":"A backend description.",
         "xpReward":20,"iconKey":"future_icon","unlockedColor":null,"isUnlocked":false,"unlockedAt":null}"""
 }

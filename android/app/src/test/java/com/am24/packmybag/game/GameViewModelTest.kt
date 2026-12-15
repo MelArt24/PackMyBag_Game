@@ -1,5 +1,6 @@
 package com.am24.packmybag.game
 
+import com.am24.packmybag.R
 import com.am24.packmybag.data.game.GameRepository
 import com.am24.packmybag.data.game.ProgressionAward
 import com.am24.packmybag.data.game.TradeSide
@@ -7,6 +8,7 @@ import com.am24.packmybag.data.network.HttpResponse
 import com.am24.packmybag.domain.AuthException
 import com.am24.packmybag.domain.AuthProblem
 import com.am24.packmybag.presentation.game.GameViewModel
+import com.am24.packmybag.presentation.game.outcomeLabel
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -34,6 +36,7 @@ class GameViewModelTest {
     private var onCreate: suspend () -> HttpResponse = { error("Unexpected create") }
     private var onTrade: suspend (String) -> HttpResponse = { error("Unexpected trade") }
     private var onInvest: suspend (String) -> HttpResponse = { error("Unexpected investment") }
+    private var onResult: () -> HttpResponse = { HttpResponse(200, resultJson) }
     private var onPortfolio: () -> HttpResponse = { HttpResponse(200, portfolioJson(requireNotNull(day))) }
     private val model = GameViewModel(session, GameRepository { _, method, path, body ->
         requests += "$method $path"
@@ -43,7 +46,7 @@ class GameViewModelTest {
             "games" -> { assertNull(body); onCreate() }
             "games/$gameId/next-day" -> onNext(requireNotNull(body))
             "games/$gameId/ventures/invest" -> onInvest(requireNotNull(body))
-            "games/$gameId/result" -> HttpResponse(200, resultJson)
+            "games/$gameId/result" -> onResult()
             "portfolio?simulationId=$gameId" -> onPortfolio()
             "trades" -> onTrade(requireNotNull(body))
             else -> error("Unexpected path $path")
@@ -143,6 +146,13 @@ class GameViewModelTest {
         assertTrue(model.trade("game", 1, "asset", TradeSide.SELL, "0.000001".toBigDecimal()))
         assertEquals("LOST", state.result?.status)
         assertTrue("GET games/game/result" in requests)
+        assertFalse(state.canMutate)
+        assertTrue(state.canStart)
+        val result = requireNotNull(state.result)
+        assertEquals(R.string.game_result_early_defeat, result.outcomeLabel(60))
+        assertEquals(R.string.game_result_early_defeat, result.copy(completedDays = 59).outcomeLabel(60))
+        assertEquals(R.string.game_result_defeat, result.copy(completedDays = 60).outcomeLabel(60))
+        assertEquals(R.string.game_result_victory, result.copy(status = "WON", completedDays = 60).outcomeLabel(60))
         assertNull(state.error)
 
         onCreate = {
@@ -154,6 +164,39 @@ class GameViewModelTest {
         assertEquals("new-game", state.game?.id)
         assertNull(state.result)
         assertNull(state.report)
+        assertNull(state.latestNews)
+        assertEquals(0, state.lastReportedDay)
+    }
+
+    @Test
+    fun creationForwardsTheAwardFromThePostResponse() {
+        day = null
+        session.value = "account"
+        onCreate = {
+            day = 1
+            HttpResponse(201, activeGame(1).dropLast(1) + ""","progression":$awardJson}""")
+        }
+        model.create()
+        assertEquals("NEW_BEGINNING", awards.single().newlyUnlockedAchievements.single().code)
+        assertTrue(state.canMutate)
+    }
+
+    @Test
+    fun completedGameRemainsReadOnlyWhenTheResultNeedsAnotherFetch() {
+        session.value = "account"
+        day = null
+        onResult = { HttpResponse(503, """{"error":"RESULT_UNAVAILABLE"}""") }
+        model.refresh()
+        assertEquals("RESULT_UNAVAILABLE", state.error)
+        assertFalse(state.canMutate)
+        assertFalse(state.canStart)
+
+        onResult = { HttpResponse(200, resultJson) }
+        model.refresh()
+        assertTrue(state.showResult)
+        assertNull(state.error)
+        assertFalse(state.canMutate)
+        assertTrue(state.canStart)
     }
 
     @Test
@@ -343,17 +386,20 @@ class GameViewModelTest {
         session.value = "account"
         onNext = { body ->
             day = null
-            HttpResponse(200, report(body, ""","gameResult":$resultJson""", currentDay = 1))
+            HttpResponse(200, report(body, ""","gameResult":$resultJson,"progression":$awardJson""", currentDay = 1))
         }
         model.nextDay()
         assertEquals("LOST", state.result?.status)
         assertEquals(1, state.report?.completedDay)
         assertFalse(state.showResult)
         assertFalse(state.canMutate)
+        assertFalse(state.canStart)
         assertFalse("GET games/game/result" in requests)
+        assertEquals(20, awards.single().gainedXp)
 
         model.dismissReport()
         assertTrue(state.showResult)
+        assertTrue(state.canStart)
         assertNull(state.report)
     }
 
@@ -398,5 +444,13 @@ class GameViewModelTest {
     private val resultJson = """{
         "status":"LOST","initialCapitalUsd":"10000.00","finalEquityUsd":"100.00","targetEquityUsd":"20000.00",
         "totalPnlUsd":"-9900.00","returnPercent":"-99.00","completedDays":0,"tradeCount":1,"completionXp":0
+    }"""
+
+    private val awardJson = """{
+        "newlyUnlockedAchievements":[{
+            "code":"NEW_BEGINNING","name":"New Beginning","description":"Start your first game.",
+            "xpReward":20,"iconKey":"achievement_account_opened","unlockedColor":null,
+            "unlockedAt":"2026-12-15T10:00:00Z"
+        }],"gainedXp":20,"previousLevel":1,"level":1,"totalXp":20
     }"""
 }

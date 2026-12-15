@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -54,7 +55,7 @@ internal fun MilestonesScreen(
     val unlockedCount = catalog?.count { it.isUnlocked }
 
     LazyVerticalGrid(
-        columns = GridCells.Fixed(2),
+        columns = GridCells.Adaptive(150.dp),
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(24.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -86,7 +87,16 @@ internal fun MilestonesScreen(
         }
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column {
-                ProgressionStatus(state.refreshing, state.catalogProblem, onRefresh)
+                state.progression?.let { progress ->
+                    Text(stringResource(R.string.progression_level, progress.level))
+                    Text(stringResource(R.string.progression_total_xp, progress.totalXp))
+                    LinearProgressIndicator(
+                        progress = { progress.levelProgress.toFloat() },
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    )
+                    Text(stringResource(R.string.progression_level_xp, progress.xpIntoLevel, progress.xpRequiredForLevel))
+                }
+                ProgressionStatus(state.refreshing, state.catalogProblem ?: state.profileProblem, onRefresh)
                 if (catalog?.isEmpty() == true) Text(stringResource(R.string.progression_empty_catalog))
             }
         }
@@ -102,7 +112,7 @@ private fun AchievementCard(achievement: Achievement) {
         achievementColor(achievement.unlockedColor)?.let { Color(it) } ?: MaterialTheme.colorScheme.primary
     } else unlockedGrey
     Card(
-        modifier = Modifier.fillMaxWidth().height(320.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 300.dp),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
             containerColor = if (achievement.isUnlocked) Color(0xFF17231E) else Color(0xFF1B1E23)

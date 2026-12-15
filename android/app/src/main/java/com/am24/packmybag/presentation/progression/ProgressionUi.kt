@@ -12,6 +12,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -25,11 +28,10 @@ import kotlinx.coroutines.delay
 @DrawableRes
 internal fun achievementIcon(key: String): Int = when (key) {
     "achievement_account_opened", "achievement_portfolio_builder" -> R.drawable.ic_assets
-    "achievement_long_view", "achievement_active_trader", "achievement_into_the_green",
+    "achievement_active_trader", "achievement_into_the_green",
     "achievement_bull_rider", "achievement_market_master" -> R.drawable.ic_stocks
-    "achievement_first_steps", "achievement_first_sale" -> R.drawable.ic_currencies
-    "achievement_diversified" -> R.drawable.ic_etf
-    "achievement_market_veteran", "achievement_long_term_investor" -> R.drawable.ic_metals
+    "achievement_first_steps" -> R.drawable.ic_currencies
+    "achievement_market_veteran" -> R.drawable.ic_metals
     "achievement_patient_investor" -> R.drawable.ic_achievement_time
     "achievement_reality_check" -> R.drawable.ic_achievement_check
     else -> R.drawable.ic_achievement_award
@@ -63,7 +65,6 @@ internal fun ProgressionStatus(loading: Boolean, problem: ProgressionProblem?, o
 internal fun AchievementNotificationHost(
     banner: ProgressionBanner?,
     onDismiss: (ProgressionBanner) -> Unit,
-    onMilestones: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -74,7 +75,7 @@ internal fun AchievementNotificationHost(
         LaunchedEffect(lifecycle) {
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 visible = true
-                delay(4_000)
+                delay(3_000)
                 dismiss(banner)
                 awaitCancellation()
             }
@@ -109,12 +110,12 @@ internal fun AchievementNotificationHost(
                     }
                 }
             }
-            val cardModifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)
-            if (achievement != null && onMilestones != null) {
-                ElevatedCard(onClick = onMilestones, modifier = cardModifier, content = { content() })
-            } else {
-                ElevatedCard(modifier = cardModifier, content = { content() })
-            }
+            ElevatedCard(
+                modifier = Modifier.fillMaxWidth().statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+                content = { content() },
+            )
         }
     }
 }

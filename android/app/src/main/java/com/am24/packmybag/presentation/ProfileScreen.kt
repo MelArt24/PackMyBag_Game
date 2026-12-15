@@ -46,9 +46,10 @@ internal fun ProfileScreen(
     authState: AuthUiState = AuthUiState(),
     progression: ProgressionUiState = ProgressionUiState(),
     onRefreshProgression: () -> Unit = {},
+    onNavigateToMilestones: () -> Unit = {},
 ) {
     val account = progression.profile
-    val level = account?.progression
+    val level = progression.progression
     val percent = remember { NumberFormat.getPercentInstance().apply { maximumFractionDigits = 1 } }
 
     Column(
@@ -58,7 +59,7 @@ internal fun ProfileScreen(
             .padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(24.dp)
     ) {
-        if (account != null && level != null) {
+        if (account != null) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -97,9 +98,15 @@ internal fun ProfileScreen(
                     )
                 }
             }
+        }
+        if (level != null) {
             Column(
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                Text(stringResource(R.string.progression_level, level.level))
+                Text(stringResource(R.string.progression_total_xp, level.totalXp))
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -144,9 +151,14 @@ internal fun ProfileScreen(
                         .background(Color(0xFF232B33), RoundedCornerShape(50))
                         .padding(horizontal = 16.dp, vertical = 8.dp)
                 )
+                Text(stringResource(R.string.progression_xp_remaining, level.xpToNextLevel, level.level + 1))
             }
         }
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            ProgressionStatus(progression.refreshing, progression.profileProblem, onRefreshProgression)
+            OutlinedButton(onClick = onNavigateToMilestones, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.achievements_title))
+            }
             OutlinedButton(
                 onClick = onNavigateToSettings,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
@@ -186,18 +198,6 @@ private fun LevelCircle(level: Long, current: Boolean) {
             fontWeight = FontWeight.SemiBold,
             color = if (current) lightBlue else MaterialTheme.colorScheme.onSurfaceVariant
         )
-    }
-}
-
-@Composable
-private fun ProfileCard(content: @Composable ColumnScope.() -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, Color(0xFF303640)),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF1B1F26))
-    ) {
-        Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp), content = content)
     }
 }
 

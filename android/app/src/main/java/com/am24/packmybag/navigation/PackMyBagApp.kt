@@ -25,6 +25,7 @@ import com.am24.packmybag.presentation.SettingsScreen
 import com.am24.packmybag.presentation.auth.*
 import com.am24.packmybag.presentation.elements.DollarLoadingIndicator
 import com.am24.packmybag.presentation.game.*
+import com.am24.packmybag.presentation.progression.AchievementNotificationHost
 import com.am24.packmybag.presentation.progression.ProgressionViewModel
 import com.am24.packmybag.presentation.progression.ProgressionUiState
 import kotlinx.serialization.Serializable
@@ -56,8 +57,21 @@ internal fun PackMyBagApp(auth: AuthViewModel, game: GameViewModel, progression:
         SessionStatus.SignedIn -> {
             val id = gameSession
             if (id == null || current.sessionId != id) Loading()
-            else key(id, current.game?.id, current.showResult) {
-                GameNavigation(game, current, id, progression, authState, auth::signOut)
+            else key(id) {
+                val progressionState by progression.state.collectAsStateWithLifecycle()
+                val account = progressionState.takeIf { it.sessionId == id } ?: ProgressionUiState()
+                Box(Modifier.fillMaxSize()) {
+                    key(current.game?.id, current.showResult) {
+                        GameNavigation(game, current, id, account, { progression.refresh(id) }, authState, auth::signOut)
+                    }
+                    if (current.report == null && !authState.busy) {
+                        AchievementNotificationHost(
+                            banner = account.queue.firstOrNull(),
+                            onDismiss = { progression.dismiss(id, it) },
+                            modifier = Modifier.align(Alignment.TopCenter),
+                        )
+                    }
+                }
             }
         }
     }
@@ -78,13 +92,14 @@ private fun GameNavigation(
     game: GameViewModel,
     current: GameUiState,
     session: String,
-    progression: ProgressionViewModel,
+    account: ProgressionUiState,
+    refreshProgression: () -> Unit,
     auth: AuthUiState,
     signOut: () -> Unit,
 ) {
     val nav = rememberNavController()
     val entry by nav.currentBackStackEntryAsState()
-    val account by progression.state.collectAsStateWithLifecycle()
+    val latestAccount by rememberUpdatedState(account)
     val state by rememberUpdatedState(current)
     val latestAuth by rememberUpdatedState(auth)
     val gameId = state.game?.id
@@ -132,7 +147,7 @@ private fun GameNavigation(
             }
             NavHost(nav, startDestination = start, modifier = Modifier.weight(1f)) {
                 composable<StartGame> {
-                    StartGameScreen(state.synchronized && !state.busy, game::create, { nav.navigate(Profile) })
+                    StartGameScreen(state.canStart, game::create, { nav.navigate(Profile) })
                 }
                 composable<Home> {
                     HomeScreen(
@@ -186,37 +201,35 @@ private fun GameNavigation(
                 }
                 composable<Milestones> {
                     MilestonesScreen(
-                        account.takeIf { it.sessionId == session } ?: ProgressionUiState(),
-                        onRefresh = { progression.refresh(session) },
+                        latestAccount,
+                        onRefresh = refreshProgression,
                     )
                 }
                 composable<Profile> {
                     ProfileScreen(
                         onNavigateToSettings = { nav.navigate(Settings) },
+                        onNavigateToMilestones = { nav.navigate(Milestones) },
                         onExit = signOut,
                         authState = latestAuth,
-                        progression = account.takeIf { it.sessionId == session } ?: ProgressionUiState(),
-                        onRefreshProgression = { progression.refresh(session) },
-
+                        progression = latestAccount,
+                        onRefreshProgression = refreshProgression,
                     )
                 }
                 composable<Settings> { SettingsScreen(onNavigateBack = { nav.popBackStack() }) }
                 composable<Result> {
-                    state.result?.let {
-                        GamePage {
-                            Text("Game Result", style = MaterialTheme.typography.headlineMedium)
-                            Text(it.status)
-                            Text("Final equity ${it.finalEquityUsd.toPlainString()} USD")
-                            Text("Return ${it.returnPercent.toPlainString()}% · ${it.completedDays} days")
-                            Text("Completion XP ${it.completionXp}")
-                            Button(onClick = { nav.navigate(StartGame) }, enabled = state.synchronized && !state.busy && !state.retryPending) {
-                                Text("New game")
-                            }
-                            TextButton(onClick = { nav.navigate(Market) }) { Text(stringResource(R.string.game_market)) }
-                            TextButton(onClick = { nav.navigate(Portfolio) }) { Text(stringResource(R.string.game_portfolio)) }
-                            TextButton(onClick = { nav.navigate(Ventures) }) { Text(stringResource(R.string.game_ventures)) }
-                            TextButton(onClick = { nav.navigate(Profile) }) { Text("Profile") }
-                        }
+                    val result = state.result
+                    val selected = state.game
+                    if (result != null && selected != null) {
+                        GameResultScreen(
+                            result = result,
+                            maxDays = selected.maxDays,
+                            canPlayAgain = state.canStart,
+                            onPlayAgain = { nav.navigate(StartGame) },
+                            onPortfolio = { nav.navigate(Portfolio) },
+                            onMarket = { nav.navigate(Market) },
+                            onVentures = { nav.navigate(Ventures) },
+                            onProfile = { nav.navigate(Profile) },
+                        )
                     }
                 }
             }

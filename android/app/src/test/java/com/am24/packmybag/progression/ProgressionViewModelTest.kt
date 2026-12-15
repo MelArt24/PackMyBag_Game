@@ -71,6 +71,9 @@ class ProgressionViewModelTest {
         model.refresh("first")
         assertEquals(listOf(ProgressionBanner.Unlock(earned)), state.queue)
         assertEquals(listOf(earned), state.catalog)
+        model.dismiss("first", ProgressionBanner.Unlock(earned))
+        model.recordOperationAward("first", award)
+        assertTrue(state.queue.isEmpty())
     }
 
     @Test

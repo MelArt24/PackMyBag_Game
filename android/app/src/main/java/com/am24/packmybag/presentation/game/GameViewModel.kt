@@ -31,7 +31,10 @@ internal data class GameUiState(
     val revision: Int = 0,
 ) {
     val showResult get() = result != null && report == null
-    val canMutate get() = synchronized && !busy && !retryPending && result == null && report == null
+    val canStart get() = synchronized && !busy && !retryPending && report == null &&
+        (game == null || result != null)
+    val canMutate get() = synchronized && !busy && !retryPending &&
+        game?.status == "ACTIVE" && result == null && report == null
 }
 
 internal class GameViewModel(
@@ -66,12 +69,13 @@ internal class GameViewModel(
 
     fun create() {
         val current = state.value
-        if (!current.synchronized || (current.game != null && current.result == null) || pending != null) return
+        if (!current.canStart || pending != null) return
         runOperation { id ->
             val failure = gameFailure {
                 val created = repository.create(id)
                 ensureSession(id)
                 adopt(created)
+                created.progression?.let { onOperationAward(id, it) }
             }
             val syncError = synchronize(id)
             onGameChanged(id)
@@ -84,6 +88,7 @@ internal class GameViewModel(
         val operation: suspend (String) -> Unit = { id ->
             val report = repository.nextDay(id, game.id, request)
             ensureSession(id)
+            report.progression?.let { onOperationAward(id, it) }
             update {
                 if (it.game?.id != report.gameId || report.completedDay <= it.lastReportedDay) it
                 else it.copy(

@@ -29,6 +29,12 @@ restored run may show an empty news state until the next event arrives.
 Daily Report shows closing equity and change when supplied, along with
 recorded events, startup outcomes and payouts, difficulty transitions,
 and unlocked achievements. Confirming the final report opens Game Result.
+Game Result displays the server's final equity, initial capital, target,
+profit or loss, return, completed days, trade count and completion XP.
+A recorded loss before all days are completed is shown as early defeat,
+including a loss during an open final day. Play Again returns to Start
+Game for confirmation. Creating another run resets the run screens and
+daily reports while the account retains its progression.
 
 The game repository follows the implemented route contracts in the
 [API reference](../docs/api.md). The simulator wording in its introduction
@@ -71,7 +77,16 @@ portfolio and blocks mutations when the two reads disagree on run, day,
 or cash. Mutations refresh permanent progression. If a known run ends
 without a daily report, the server result opens Game Result directly.
 Profile and Milestones load account-scoped progression on sign-in and
-offer manual refresh.
+offer manual refresh. Both show the server's level, total XP and level
+progress. Milestones lists the ten seeded GDD achievements with their
+server descriptions, rewards and unlock states.
+
+Creation, Next Day, trades and startup investments forward the achievement
+awards in their server receipts. The authenticated app shows one banner
+at a time for three seconds while visible in the foreground. Banners
+wait while a Daily Report or authentication dialog is open. The account
+queue deduplicates unlocks by code across receipts and catalog reads
+and clears on logout.
 
 Pending mutations, the daily report and the known run ID live in the
 activity ViewModel. They survive configuration changes and clear on
