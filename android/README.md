@@ -1,4 +1,4 @@
-# Android game foundation
+# Android game screens
 
 The Android app uses the existing Compose theme, typed Navigation Compose
 destinations, bearer-token refresh and Android Keystore token storage.
@@ -15,6 +15,21 @@ An active run opens Home, including when its cash balance is zero. The
 authenticated graph includes Market, Portfolio, Ventures, Transactions,
 Milestones, Profile, Settings and Game Result.
 
+Start Game shows the current MVP rules and fixed values from the GDD and
+backend GameConfig. The lifecycle API exposes run settings only after
+creation or restoration. If server defaults change, update the pre-game
+display to match. Home uses the active game for day, difficulty, market
+trend and victory target, and the portfolio response for equity, return,
+cash, stock value and locked capital. The victory bar shows equity as a
+share of the target.
+
+Home shows the latest market event received in a Daily Report for the
+current run. The API has no news feed or historical event lookup, so a
+restored run may show an empty news state until the next event arrives.
+Daily Report shows closing equity and change when supplied, along with
+recorded events, startup outcomes and payouts, difficulty transitions,
+and unlocked achievements. Confirming the final report opens Game Result.
+
 The game repository follows the implemented route contracts in the
 [API reference](../docs/api.md). The simulator wording in its introduction
 and in the older Android guides predates these contracts. Market
@@ -27,14 +42,18 @@ an active-run lookup before another create is allowed. For an uncertain
 Next Day, trade or venture investment, the retry sends the original
 request ID and expected day with the original payload. A rejection such
 as STALE_DAY reloads the active run and requires a new action. An active
-run reload also refreshes screen reads, and mutations refresh permanent
-progression. If a known run ends, the server result opens Game Result.
+run reload also refreshes the portfolio and screen reads. Home hides the
+portfolio and blocks mutations when the two reads disagree on run, day,
+or cash. Mutations refresh permanent progression. If a known run ends
+without a daily report, the server result opens Game Result directly.
 Profile and Milestones load account-scoped progression on sign-in and
 offer manual refresh.
 
 Pending mutations, the daily report and the known run ID live in the
 activity ViewModel. They survive configuration changes and clear on
-logout or run replacement. Process restart restores the active run.
+logout or run replacement. The ViewModel shows each completed day's
+report once, including when a retry returns a stored response. Process
+restart restores the active run.
 The API provides neither a latest archived-run lookup nor a daily report
 lookup by day, so after process death the app can only restore an active
 run through the current API.

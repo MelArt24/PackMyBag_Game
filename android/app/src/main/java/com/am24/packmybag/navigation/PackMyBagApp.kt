@@ -7,12 +7,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.*
 import androidx.navigation.toRoute
+import com.am24.packmybag.R
 import com.am24.packmybag.data.game.TradeSide
 import com.am24.packmybag.domain.SessionStatus
 import com.am24.packmybag.presentation.MilestonesScreen
@@ -52,19 +54,8 @@ internal fun PackMyBagApp(auth: AuthViewModel, game: GameViewModel, progression:
         SessionStatus.SignedIn -> {
             val id = gameSession
             if (id == null || current.sessionId != id) Loading()
-            else key(id, current.game?.id, current.result != null) {
-                if (current.game == null && !current.synchronized) {
-                    Scaffold { padding ->
-                        GamePage(Modifier.padding(padding)) {
-                            if (current.busy) DollarLoadingIndicator()
-                            current.error?.let { Text(it) }
-                            Button(onClick = game::refresh, enabled = !current.busy) { Text("Retry") }
-                            Button(onClick = auth::signOut, enabled = !authState.busy) { Text("Sign out") }
-                        }
-                    }
-                } else {
-                    GameNavigation(game, current, id, progression, authState, auth::signOut)
-                }
+            else key(id, current.game?.id, current.showResult) {
+                GameNavigation(game, current, id, progression, authState, auth::signOut)
             }
         }
     }
@@ -96,44 +87,47 @@ private fun GameNavigation(
     val latestAuth by rememberUpdatedState(auth)
     val gameId = state.game?.id
     val start = when {
-        state.result != null -> Result
+        state.showResult -> Result
         gameId != null -> Home
         else -> StartGame
     }
     val data = game.repository
-    val canMutate by rememberUpdatedState(state.synchronized && !state.busy && !state.retryPending && state.result == null)
+    val canMutate by rememberUpdatedState(state.canMutate)
 
     Scaffold { padding ->
         Column(Modifier.padding(padding)) {
             if (nav.previousBackStackEntry != null && entry?.destination?.hasRoute<Settings>() == false) {
-                TextButton(onClick = { nav.popBackStack() }) { Text("Back") }
+                TextButton(onClick = { nav.popBackStack() }) { Text(stringResource(R.string.game_back)) }
             }
             if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            state.error?.let { Text(it, Modifier.padding(horizontal = 16.dp)) }
+            state.error?.let {
+                val message = when (it) {
+                    "STALE_DAY" -> stringResource(R.string.game_stale_day)
+                    "STALE_GAME_STATE" -> stringResource(R.string.game_stale_state)
+                    else -> it
+                }
+                Text(message, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error)
+            }
             if (state.retryPending) {
-                TextButton(onClick = game::retryMutation, enabled = !state.busy) { Text("Retry same request") }
+                TextButton(onClick = game::retryMutation, enabled = !state.busy) { Text(stringResource(R.string.game_retry_request)) }
             } else if (!state.synchronized || state.error != null) {
-                TextButton(onClick = game::refresh, enabled = !state.busy) { Text("Refresh game") }
+                TextButton(onClick = game::refresh, enabled = !state.busy) { Text(stringResource(R.string.game_refresh)) }
             }
             NavHost(nav, startDestination = start, modifier = Modifier.weight(1f)) {
                 composable<StartGame> {
                     StartGameScreen(state.synchronized && !state.busy, game::create, { nav.navigate(Profile) })
                 }
                 composable<Home> {
-                    GamePage {
-                        state.game?.let {
-                            Text("Day ${it.currentDay} / ${it.maxDays}", style = MaterialTheme.typography.headlineMedium)
-                            Text("${it.difficulty} · ${it.marketTrend}")
-                            Text("Cash ${it.cashBalanceUsd.toPlainString()} USD")
-                        }
-                        Button(onClick = game::nextDay, enabled = canMutate) { Text("Next Day") }
-                        TextButton(onClick = game::refresh, enabled = !state.busy) { Text("Refresh") }
-                        listOf(
-                            "Market" to Market, "Portfolio" to Portfolio, "Ventures" to Ventures,
-                            "Transactions" to Transactions, "Milestones" to Milestones, "Profile" to Profile,
-                        ).forEach { (label, route) ->
-                            TextButton(onClick = { nav.navigate(route) }) { Text(label) }
-                        }
+                    HomeScreen(
+                        state = state,
+                        onNextDay = game::nextDay,
+                        onMarket = { nav.navigate(Market) },
+                        onPortfolio = { nav.navigate(Portfolio) },
+                        onVentures = { nav.navigate(Ventures) },
+                    ) {
+                        TextButton(onClick = { nav.navigate(Transactions) }) { Text(stringResource(R.string.game_transactions)) }
+                        TextButton(onClick = { nav.navigate(Milestones) }) { Text(stringResource(R.string.achievements_title)) }
+                        TextButton(onClick = { nav.navigate(Profile) }) { Text(stringResource(R.string.game_profile)) }
                     }
                 }
                 composable<Market> {
@@ -240,7 +234,7 @@ private fun GameNavigation(
                             Text("Final equity ${it.finalEquityUsd.toPlainString()} USD")
                             Text("Return ${it.returnPercent.toPlainString()}% · ${it.completedDays} days")
                             Text("Completion XP ${it.completionXp}")
-                            Button(onClick = game::create, enabled = state.synchronized && !state.busy && !state.retryPending) {
+                            Button(onClick = { nav.navigate(StartGame) }, enabled = state.synchronized && !state.busy && !state.retryPending) {
                                 Text("New game")
                             }
                             TextButton(onClick = { nav.navigate(Profile) }) { Text("Profile") }
@@ -250,7 +244,7 @@ private fun GameNavigation(
             }
         }
     }
-    state.report?.let { DailyReportDialog(it, game::dismissReport) }
+    state.report?.let { DailyReportDialog(it, state.result != null, game::dismissReport) }
 }
 
 @Composable

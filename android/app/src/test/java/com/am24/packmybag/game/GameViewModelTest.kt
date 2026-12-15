@@ -29,6 +29,7 @@ class GameViewModelTest {
     private var onNext: suspend (String) -> HttpResponse = { error("Unexpected Next Day") }
     private var onCreate: suspend () -> HttpResponse = { error("Unexpected create") }
     private var onTrade: suspend (String) -> HttpResponse = { error("Unexpected trade") }
+    private var onPortfolio: () -> HttpResponse = { HttpResponse(200, portfolioJson(requireNotNull(day))) }
     private val model = GameViewModel(session, GameRepository { _, method, path, body ->
         requests += "$method $path"
         when (path) {
@@ -37,6 +38,7 @@ class GameViewModelTest {
             "games" -> { assertNull(body); onCreate() }
             "games/$gameId/next-day" -> onNext(requireNotNull(body))
             "games/$gameId/result" -> HttpResponse(200, resultJson)
+            "portfolio?simulationId=$gameId" -> onPortfolio()
             "trades" -> onTrade(requireNotNull(body))
             else -> error("Unexpected path $path")
         }
@@ -77,8 +79,15 @@ class GameViewModelTest {
         assertEquals(listOf(posted.first(), posted.first()), posted)
         assertEquals(1, state.report?.completedDay)
         assertEquals(2, state.game?.currentDay)
+        assertEquals(2, state.portfolio?.currentDay)
         assertFalse(state.retryPending)
         assertTrue(state.revision > revision)
+        assertFalse(state.canMutate)
+        model.dismissReport()
+        model.retryMutation()
+        assertNull(state.report)
+        assertTrue(state.canMutate)
+        assertEquals(2, posted.size)
     }
 
     @Test
@@ -98,6 +107,7 @@ class GameViewModelTest {
 
         model.nextDay()
         assertEquals(3, state.game?.currentDay)
+        assertEquals(3, state.portfolio?.currentDay)
         assertEquals("STALE_DAY", state.error)
         assertFalse(state.retryPending)
         model.nextDay()
@@ -154,7 +164,68 @@ class GameViewModelTest {
         model.create()
         model.create()
         assertEquals("game", state.game?.id)
-        assertEquals(listOf("GET games/active", "POST games", "GET games/active"), requests)
+        assertEquals(
+            listOf("GET games/active", "POST games", "GET games/active", "GET portfolio?simulationId=game"),
+            requests,
+        )
+    }
+
+    @Test
+    fun inconsistentPortfolioIsHiddenUntilRefreshSucceeds() {
+        onPortfolio = { HttpResponse(200, portfolioJson(2)) }
+        session.value = "account"
+        assertNull(state.portfolio)
+        assertEquals("STALE_GAME_STATE", state.error)
+        assertFalse(state.canMutate)
+        model.nextDay()
+
+        day = 2
+        model.refresh()
+        assertEquals(2, state.portfolio?.currentDay)
+        assertTrue(state.canMutate)
+        assertNull(state.error)
+    }
+
+    @Test
+    fun latestNewsSurvivesReportDismissalAndDaysWithoutEvents() {
+        session.value = "account"
+        onNext = { body ->
+            val completed = requireNotNull(day)
+            day = completed + 1
+            val event = if (completed == 1) ""","event":{
+                "eventType":"ECONOMIC_BOOM","targetTicker":null,"targetSector":null,
+                "effectRate":"0.05","cashLossUsd":null
+            }""" else ""
+            HttpResponse(200, report(body, event))
+        }
+        model.nextDay()
+        model.dismissReport()
+        model.nextDay()
+
+        assertEquals(2, state.report?.completedDay)
+        assertEquals(1, state.latestNews?.completedDay)
+        assertEquals("ECONOMIC_BOOM", state.latestNews?.event?.eventType)
+        session.value = null
+        assertNull(state.latestNews)
+    }
+
+    @Test
+    fun finalReportMustBeAcknowledgedBeforeShowingResult() {
+        session.value = "account"
+        onNext = { body ->
+            day = null
+            HttpResponse(200, report(body, ""","gameResult":$resultJson""", currentDay = 1))
+        }
+        model.nextDay()
+        assertEquals("LOST", state.result?.status)
+        assertEquals(1, state.report?.completedDay)
+        assertFalse(state.showResult)
+        assertFalse(state.canMutate)
+        assertFalse("GET games/game/result" in requests)
+
+        model.dismissReport()
+        assertTrue(state.showResult)
+        assertNull(state.report)
     }
 
     @Test
@@ -177,12 +248,19 @@ class GameViewModelTest {
         "currentDay":$day,"maxDays":60,"difficulty":"BEGINNER","targetEquityUsd":"20000.00","marketTrend":"BULL"
     }"""
 
-    private fun report(body: String): String {
+    private fun portfolioJson(day: Int) = """{
+        "simulationId":"$gameId","currentDay":$day,"initialCashUsd":"10000.00","cashBalanceUsd":"0.00",
+        "holdingsValueUsd":"9000.00","costBasisUsd":"10000.00","unrealizedPnlUsd":"-1000.00",
+        "realizedPnlUsd":"0.00","lockedCapitalUsd":"0.00","equityUsd":"9000.00",
+        "totalPnlUsd":"-1000.00","totalPnlPct":"-10.00","holdings":[]
+    }"""
+
+    private fun report(body: String, extraFields: String = "", currentDay: Int? = null): String {
         val id = field(body, "clientRequestId").content
         val previous = field(body, "expectedDay").int
         return """{
-            "gameId":"$gameId","clientRequestId":"$id","completedDay":$previous,"currentDay":${previous + 1},
-            "completedDifficulty":"BEGINNER","marketTrend":"BULL"
+            "gameId":"$gameId","clientRequestId":"$id","completedDay":$previous,"currentDay":${currentDay ?: previous + 1},
+            "completedDifficulty":"BEGINNER","marketTrend":"BULL"$extraFields
         }"""
     }
 

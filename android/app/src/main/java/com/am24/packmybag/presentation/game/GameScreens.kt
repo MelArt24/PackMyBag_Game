@@ -6,10 +6,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import com.am24.packmybag.R
-import com.am24.packmybag.data.game.DailyReport
 import com.am24.packmybag.data.game.GameApiException
 import com.am24.packmybag.domain.AuthException
 import java.math.BigDecimal
@@ -21,42 +18,6 @@ internal fun GamePage(modifier: Modifier = Modifier, content: @Composable Column
         modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
         content = content,
-    )
-}
-
-@Composable
-internal fun StartGameScreen(enabled: Boolean, onStart: () -> Unit, onProfile: () -> Unit) {
-    GamePage {
-        Text(stringResource(R.string.start_game), style = MaterialTheme.typography.headlineMedium)
-        Button(onClick = onStart, enabled = enabled) { Text("Play") }
-        TextButton(onClick = onProfile) { Text("Profile") }
-    }
-}
-
-@Composable
-internal fun DailyReportDialog(report: DailyReport, onClose: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onClose,
-        title = { Text("Daily Report · Day ${report.completedDay}") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Market ${report.marketTrend}")
-                report.equityUsd?.let { Text("Equity ${it.toPlainString()} USD") }
-                report.equityChangeUsd?.let { Text("Equity change ${it.toPlainString()} USD") }
-                if (report.difficultyChanged == true) report.currentDifficulty?.let { Text("Difficulty $it") }
-                report.event?.let { event ->
-                    Text(event.eventType.replace('_', ' '))
-                    listOfNotNull(event.targetTicker, event.targetSector,
-                        event.cashLossUsd?.let { "${it.toPlainString()} USD cash loss" },
-                        event.effectRate?.movePointRight(2)?.stripTrailingZeros()?.toPlainString()?.let { "$it%" },
-                    ).takeIf { it.isNotEmpty() }?.let { Text(it.joinToString(" · ")) }
-                }
-                report.startupOutcomes.forEach {
-                    Text("${it.investment.name} · ${it.outcome} · ${it.payoutUsd.toPlainString()} USD")
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = onClose) { Text("Continue") } },
     )
 }
 

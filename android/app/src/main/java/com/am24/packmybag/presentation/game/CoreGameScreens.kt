@@ -1,0 +1,184 @@
+﻿package com.am24.packmybag.presentation.game
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import com.am24.packmybag.R
+import com.am24.packmybag.data.game.DailyReport
+import com.am24.packmybag.data.game.EventReport
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.text.NumberFormat
+import java.util.Currency
+
+// The API exposes these settings only after creating or restoring a run.
+private val startingCapital = BigDecimal("10000.00")
+private val victoryTarget = BigDecimal("20000.00")
+private val defeatThreshold = BigDecimal("100.00")
+private const val gameDays = 60
+
+@Composable
+internal fun StartGameScreen(enabled: Boolean, onStart: () -> Unit, onProfile: () -> Unit) {
+    GamePage {
+        Text(stringResource(R.string.start_game), style = MaterialTheme.typography.headlineMedium)
+        GamePanel {
+            GameMetric(R.string.game_starting_capital, usd(startingCapital))
+            GameMetric(R.string.game_victory_target, usd(victoryTarget))
+            GameMetric(R.string.game_duration, stringResource(R.string.game_days, gameDays))
+        }
+        Text(stringResource(R.string.game_start_rules))
+        Text(stringResource(R.string.game_end_rules, usd(victoryTarget), gameDays, usd(defeatThreshold)))
+        Button(onClick = onStart, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.start_game))
+        }
+        TextButton(onClick = onProfile) { Text(stringResource(R.string.game_profile)) }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun HomeScreen(
+    state: GameUiState,
+    onNextDay: () -> Unit,
+    onMarket: () -> Unit,
+    onPortfolio: () -> Unit,
+    onVentures: () -> Unit,
+    otherLinks: @Composable FlowRowScope.() -> Unit,
+) {
+    val game = state.game ?: return
+    GamePage {
+        Text(stringResource(R.string.game_day, game.currentDay, game.maxDays), style = MaterialTheme.typography.headlineMedium)
+        GameMetric(R.string.game_difficulty, gameLabel(game.difficulty))
+        GamePanel {
+            val portfolio = state.portfolio
+            if (portfolio != null) {
+                GameMetric(R.string.game_equity, usd(portfolio.equityUsd))
+                GameMetric(R.string.game_total_return, percent(portfolio.totalPnlPct))
+                GameMetric(R.string.game_cash, usd(portfolio.cashBalanceUsd))
+                GameMetric(R.string.game_stocks_value, usd(portfolio.holdingsValueUsd))
+                GameMetric(R.string.game_locked_capital, usd(portfolio.lockedCapitalUsd))
+                if (game.targetEquityUsd.signum() > 0) {
+                    Text(stringResource(R.string.game_victory_progress, usd(portfolio.equityUsd), usd(game.targetEquityUsd)))
+                    val fraction = portfolio.equityUsd.divide(game.targetEquityUsd, 6, RoundingMode.HALF_UP)
+                    LinearProgressIndicator(
+                        progress = { fraction.toFloat().coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            } else if (!state.busy) {
+                Text(stringResource(R.string.game_portfolio_unavailable))
+            } else {
+                Text(stringResource(R.string.game_loading_portfolio))
+            }
+        }
+        GamePanel {
+            GameMetric(R.string.game_market_trend, gameLabel(game.marketTrend))
+            Text(stringResource(R.string.game_latest_news), style = MaterialTheme.typography.titleMedium)
+            val news = state.latestNews
+            val event = news?.event
+            if (event != null) {
+                Text(stringResource(R.string.game_event_day, news.completedDay))
+                EventDetails(event)
+            } else {
+                Text(stringResource(R.string.game_no_news))
+            }
+        }
+        Button(onClick = onNextDay, enabled = state.canMutate, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.game_next_day))
+        }
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = onMarket) { Text(stringResource(R.string.game_market)) }
+            TextButton(onClick = onPortfolio) { Text(stringResource(R.string.game_portfolio)) }
+            TextButton(onClick = onVentures) { Text(stringResource(R.string.game_ventures)) }
+        }
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), content = otherLinks)
+    }
+}
+
+@Composable
+internal fun DailyReportDialog(report: DailyReport, finished: Boolean, onContinue: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = {},
+        title = { Text(stringResource(R.string.game_daily_report, report.completedDay)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                report.equityUsd?.let { GameMetric(R.string.game_closing_equity, usd(it)) }
+                report.equityChangeUsd?.let {
+                    GameMetric(R.string.game_equity_change, if (it.signum() > 0) "+${usd(it)}" else usd(it))
+                }
+                GameMetric(R.string.game_market_trend, gameLabel(report.marketTrend))
+                report.event?.let {
+                    Text(stringResource(R.string.game_market_event), style = MaterialTheme.typography.titleMedium)
+                    EventDetails(it)
+                }
+                if (report.startupOutcomes.isNotEmpty()) {
+                    Text(stringResource(R.string.game_startup_outcomes), style = MaterialTheme.typography.titleMedium)
+                    report.startupOutcomes.forEach {
+                        Text(stringResource(R.string.game_startup_outcome, it.investment.name, gameLabel(it.outcome)))
+                        GameMetric(R.string.game_payout, usd(it.payoutUsd))
+                    }
+                }
+                val difficulty = report.currentDifficulty
+                if (report.difficultyChanged == true && difficulty != null) {
+                    Text(stringResource(
+                        R.string.game_difficulty_transition, gameLabel(report.completedDifficulty), gameLabel(difficulty),
+                    ))
+                }
+                val achievements = report.progression?.newlyUnlockedAchievements.orEmpty()
+                if (achievements.isNotEmpty()) {
+                    Text(stringResource(R.string.game_achievements_unlocked), style = MaterialTheme.typography.titleMedium)
+                    achievements.forEach { Text(it.name) }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onContinue) {
+                Text(stringResource(if (finished) R.string.game_view_result else R.string.game_continue))
+            }
+        },
+    )
+}
+
+@Composable
+private fun EventDetails(event: EventReport) {
+    Text(gameLabel(event.eventType))
+    event.targetTicker?.let { GameMetric(R.string.game_event_company, it) }
+    event.targetSector?.let { GameMetric(R.string.game_event_sector, gameLabel(it)) }
+    event.effectRate?.let { GameMetric(R.string.game_event_effect, percent(it.movePointRight(2))) }
+    event.cashLossUsd?.let { GameMetric(R.string.game_event_cash_loss, usd(it)) }
+}
+
+@Composable
+private fun GamePanel(content: @Composable ColumnScope.() -> Unit) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+    }
+}
+
+@Composable
+private fun GameMetric(label: Int, value: String) {
+    Text(stringResource(R.string.game_metric, stringResource(label), value))
+}
+
+private fun gameLabel(value: String) =
+    value.replace('_', ' ').lowercase().replaceFirstChar { it.titlecase() }
+
+@Composable
+private fun usd(value: BigDecimal): String =
+    NumberFormat.getCurrencyInstance(LocalConfiguration.current.locales[0]).apply {
+        currency = Currency.getInstance("USD")
+        minimumFractionDigits = 2
+        maximumFractionDigits = 2
+    }.format(value)
+
+@Composable
+private fun percent(percentagePoints: BigDecimal): String =
+    NumberFormat.getPercentInstance(LocalConfiguration.current.locales[0]).apply {
+        maximumFractionDigits = 2
+    }.format(percentagePoints.movePointLeft(2))

@@ -19,14 +19,20 @@ import kotlinx.coroutines.launch
 internal data class GameUiState(
     val sessionId: String? = null,
     val game: Game? = null,
+    val portfolio: Portfolio? = null,
     val result: GameResult? = null,
     val report: DailyReport? = null,
+    val latestNews: DailyReport? = null,
+    val lastReportedDay: Int = 0,
     val busy: Boolean = true,
     val synchronized: Boolean = false,
     val retryPending: Boolean = false,
     val error: String? = null,
     val revision: Int = 0,
-)
+) {
+    val showResult get() = result != null && report == null
+    val canMutate get() = synchronized && !busy && !retryPending && result == null && report == null
+}
 
 internal class GameViewModel(
     val session: StateFlow<String?>,
@@ -66,7 +72,7 @@ internal class GameViewModel(
                 ensureSession(id)
                 adopt(created)
             }
-            val syncError = if (failure != null) synchronize(id) else null
+            val syncError = synchronize(id)
             onGameChanged(id)
             update { it.copy(error = syncError ?: failure?.message?.takeIf { state.value.game == current.game }) }
         }
@@ -77,7 +83,15 @@ internal class GameViewModel(
         val operation: suspend (String) -> Unit = { id ->
             val report = repository.nextDay(id, game.id, request)
             ensureSession(id)
-            update { it.copy(report = report, result = report.gameResult) }
+            update {
+                if (report.completedDay <= it.lastReportedDay) it
+                else it.copy(
+                    report = report,
+                    result = report.gameResult ?: it.result,
+                    latestNews = if (report.event != null) report else it.latestNews,
+                    lastReportedDay = report.completedDay,
+                )
+            }
         }
         operation
     }
@@ -104,7 +118,7 @@ internal class GameViewModel(
     private fun mutate(build: (Game) -> suspend (String) -> Unit) {
         val current = state.value
         val game = current.game ?: return
-        if (!current.synchronized || current.result != null || pending != null) return
+        if (!current.canMutate || pending != null) return
         submit(build(game))
     }
 
@@ -123,13 +137,19 @@ internal class GameViewModel(
     }
 
     private suspend fun synchronize(id: String): String? {
-        update { it.copy(synchronized = false) }
+        update { it.copy(synchronized = false, portfolio = null) }
         val failure = gameFailure {
             val latest = repository.active(id)
             ensureSession(id)
             val last = state.value.game
             if (latest != null) {
                 adopt(latest)
+                val portfolio = repository.portfolio(id, latest.id)
+                ensureSession(id)
+                if (portfolio.simulationId != latest.id || portfolio.currentDay != latest.currentDay ||
+                    portfolio.cashBalanceUsd.compareTo(latest.cashBalanceUsd) != 0
+                ) throw GameApiException(409, "STALE_GAME_STATE")
+                update { it.copy(portfolio = portfolio) }
             } else if (last != null) {
                 val result = state.value.result ?: repository.result(id, last.id)
                 ensureSession(id)
@@ -143,9 +163,9 @@ internal class GameViewModel(
     private fun adopt(game: Game) {
         if (state.value.game?.id != game.id) {
             pending = null
-            update { it.copy(report = null, retryPending = false) }
+            update { it.copy(report = null, latestNews = null, lastReportedDay = 0, retryPending = false) }
         }
-        update { it.copy(game = game, result = null, synchronized = true, revision = it.revision + 1) }
+        update { it.copy(game = game, result = null, portfolio = null, synchronized = false) }
     }
 
     private fun runOperation(block: suspend (String) -> Unit) {
