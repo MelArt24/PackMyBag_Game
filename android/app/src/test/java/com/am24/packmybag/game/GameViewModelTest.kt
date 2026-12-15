@@ -26,11 +26,14 @@ class GameViewModelTest {
     private val session = MutableStateFlow<String?>(null)
     private var day: Int? = 1
     private var gameId = "game"
+    private var cash = "0.00"
+    private var lockedCapital = "0.00"
     private val requests = mutableListOf<String>()
     private val awards = mutableListOf<ProgressionAward>()
     private var onNext: suspend (String) -> HttpResponse = { error("Unexpected Next Day") }
     private var onCreate: suspend () -> HttpResponse = { error("Unexpected create") }
     private var onTrade: suspend (String) -> HttpResponse = { error("Unexpected trade") }
+    private var onInvest: suspend (String) -> HttpResponse = { error("Unexpected investment") }
     private var onPortfolio: () -> HttpResponse = { HttpResponse(200, portfolioJson(requireNotNull(day))) }
     private val model = GameViewModel(session, GameRepository { _, method, path, body ->
         requests += "$method $path"
@@ -39,12 +42,13 @@ class GameViewModelTest {
                 ?: HttpResponse(404, """{"error":"Active game not found"}""")
             "games" -> { assertNull(body); onCreate() }
             "games/$gameId/next-day" -> onNext(requireNotNull(body))
+            "games/$gameId/ventures/invest" -> onInvest(requireNotNull(body))
             "games/$gameId/result" -> HttpResponse(200, resultJson)
             "portfolio?simulationId=$gameId" -> onPortfolio()
             "trades" -> onTrade(requireNotNull(body))
             else -> error("Unexpected path $path")
         }
-    }, scope = scope, onTradeAward = { _, award -> awards += award })
+    }, scope = scope, onOperationAward = { _, award -> awards += award })
     private val state get() = model.state.value
 
     @After
@@ -206,6 +210,76 @@ class GameViewModelTest {
     }
 
     @Test
+    fun uncertainInvestmentReplaysOriginalOrderAndForwardsConfirmedAward() {
+        day = 13
+        cash = "1000.00"
+        session.value = "account"
+        val posted = mutableListOf<String>()
+        val release = CompletableDeferred<Unit>()
+        onInvest = { body ->
+            posted += body
+            if (posted.size == 1) {
+                release.await()
+                day = 14
+                cash = "750.00"
+                lockedCapital = "250.00"
+                throw AuthException(AuthProblem.Connection)
+            }
+            val request = field(body, "clientRequestId").content
+            HttpResponse(200, """{
+                "investmentId":"investment","clientRequestId":"$request","offerId":"offer",
+                "templateCode":"CLOUDNEST","name":"CloudNest","category":"ESTABLISHED",
+                "investedDay":13,"maturityDay":17,"amountUsd":"250.00","progression":{
+                    "newlyUnlockedAchievements":[{
+                        "code":"VENTURE_CAPITALIST","name":"Venture Capitalist","description":"Invest in a startup",
+                        "xpReward":20,"iconKey":"venture","unlockedColor":null,"unlockedAt":"2026-12-15T10:00:00Z"
+                    }],
+                    "gainedXp":20,"previousLevel":1,"level":1,"totalXp":20
+                }
+            }""")
+        }
+
+        val revision = state.revision
+        assertTrue(model.invest("game", 13, revision, "offer", "250".toBigDecimal()))
+        assertFalse(model.invest("game", 13, revision, "offer", "250".toBigDecimal()))
+        release.complete(Unit)
+        assertTrue(state.retryPending)
+        assertEquals(14, state.game?.currentDay)
+        assertTrue(awards.isEmpty())
+
+        model.retryMutation()
+        assertEquals(listOf(posted.first(), posted.first()), posted)
+        assertEquals(13, field(posted.first(), "expectedDay").int)
+        assertEquals("250.00", field(posted.first(), "amountUsd").content)
+        assertEquals("VENTURE_CAPITALIST", awards.single().newlyUnlockedAchievements.single().code)
+        assertEquals(14, state.portfolio?.currentDay)
+        assertEquals("250.00".toBigDecimal(), state.portfolio?.lockedCapitalUsd)
+        assertTrue(state.revision > revision)
+        assertFalse(state.retryPending)
+    }
+
+    @Test
+    fun staleInvestmentRefreshesWithoutReplayingRejectedOrder() {
+        day = 13
+        cash = "1000.00"
+        session.value = "account"
+        val oldRevision = state.revision
+        onInvest = {
+            day = 14
+            HttpResponse(409, """{"error":"STALE_DAY"}""")
+        }
+
+        assertTrue(model.invest("game", 13, oldRevision, "offer", "100".toBigDecimal()))
+        assertEquals("STALE_DAY", state.error)
+        assertEquals(14, state.portfolio?.currentDay)
+        assertFalse(state.retryPending)
+        assertFalse(model.invest("game", 13, state.revision, "offer", "100".toBigDecimal()))
+        assertFalse(model.invest("game", 14, oldRevision, "offer", "100".toBigDecimal()))
+        model.retryMutation()
+        assertEquals(1, requests.count { it == "POST games/game/ventures/invest" })
+    }
+
+    @Test
     fun uncertainCreationLooksUpExistingGameBeforeAllowingAnotherPost() {
         day = null
         session.value = "account"
@@ -299,14 +373,14 @@ class GameViewModelTest {
     }
 
     private fun activeGame(day: Int) = """{
-        "id":"$gameId","initialCashUsd":"10000.00","cashBalanceUsd":"0.00","status":"ACTIVE",
+        "id":"$gameId","initialCashUsd":"10000.00","cashBalanceUsd":"$cash","status":"ACTIVE",
         "currentDay":$day,"maxDays":60,"difficulty":"BEGINNER","targetEquityUsd":"20000.00","marketTrend":"BULL"
     }"""
 
     private fun portfolioJson(day: Int) = """{
-        "simulationId":"$gameId","currentDay":$day,"initialCashUsd":"10000.00","cashBalanceUsd":"0.00",
+        "simulationId":"$gameId","currentDay":$day,"initialCashUsd":"10000.00","cashBalanceUsd":"$cash",
         "holdingsValueUsd":"9000.00","costBasisUsd":"10000.00","unrealizedPnlUsd":"-1000.00",
-        "realizedPnlUsd":"0.00","lockedCapitalUsd":"0.00","equityUsd":"9000.00",
+        "realizedPnlUsd":"0.00","lockedCapitalUsd":"$lockedCapital","equityUsd":"9000.00",
         "totalPnlUsd":"-1000.00","totalPnlPct":"-10.00","holdings":[]
     }"""
 

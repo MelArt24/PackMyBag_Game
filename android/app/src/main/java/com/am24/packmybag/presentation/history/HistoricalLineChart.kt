@@ -51,11 +51,13 @@ import kotlin.math.roundToInt
 internal fun HistoricalLineChart(
     history: List<PricePoint>,
     selected: HistoryPeriod,
+    title: Int = R.string.market_history,
+    emptyMessage: Int = R.string.market_empty_history,
     onSelect: (HistoryPeriod) -> Unit,
 ) {
     val points = remember(history, selected) { history.forPeriod(selected) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(stringResource(R.string.market_history), style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(title), style = MaterialTheme.typography.titleMedium)
         Row(
             Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -71,7 +73,7 @@ internal fun HistoricalLineChart(
                 )
             }
         }
-        if (points.isEmpty()) Text(stringResource(R.string.market_empty_history))
+        if (points.isEmpty()) Text(stringResource(emptyMessage))
         else key(points) { HistoryPlot(points) }
     }
 }

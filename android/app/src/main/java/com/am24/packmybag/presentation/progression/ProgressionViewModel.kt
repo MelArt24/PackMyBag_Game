@@ -131,7 +131,7 @@ internal class ProgressionViewModel(
         }
     }
 
-    fun recordTradeAward(id: String, award: ProgressionAward) {
+    fun recordOperationAward(id: String, award: ProgressionAward) {
         if (session.value != id) return
         if (state.value.sessionId != id) syncSession()
         val current = state.value

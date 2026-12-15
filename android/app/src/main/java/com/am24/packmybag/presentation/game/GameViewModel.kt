@@ -39,7 +39,7 @@ internal class GameViewModel(
     val repository: GameRepository,
     private val onGameChanged: (String) -> Unit = {},
     scope: CoroutineScope? = null,
-    private val onTradeAward: (String, ProgressionAward) -> Unit = { _, _ -> },
+    private val onOperationAward: (String, ProgressionAward) -> Unit = { _, _ -> },
 ) : ViewModel() {
     private val workScope = scope ?: viewModelScope
     private val mutableState = MutableStateFlow(GameUiState())
@@ -107,15 +107,25 @@ internal class GameViewModel(
         submit { id ->
             val execution = repository.trade(id, request)
             ensureSession(id)
-            execution.progression?.let { onTradeAward(id, it) }
+            execution.progression?.let { onOperationAward(id, it) }
         }
         return true
     }
 
-    fun invest(offerId: String, amount: BigDecimal) = mutate { game ->
-        val request = InvestRequest(newId(), offerId, game.currentDay, amount)
-        val operation: suspend (String) -> Unit = { id -> repository.invest(id, game.id, request) }
-        operation
+    fun invest(gameId: String, expectedDay: Int, revision: Int, offerId: String, amount: BigDecimal): Boolean {
+        val current = state.value
+        val game = current.game ?: return false
+        if (current.sessionId != session.value || !current.canMutate || game.status != "ACTIVE" ||
+            game.id != gameId || game.currentDay != expectedDay || current.revision != revision ||
+            !amount.isAllowedInvestment(game.cashBalanceUsd)
+        ) return false
+        val request = InvestRequest(newId(), offerId, expectedDay, amount.setScale(2))
+        submit { id ->
+            val receipt = repository.invest(id, gameId, request)
+            ensureSession(id)
+            receipt.progression?.let { onOperationAward(id, it) }
+        }
+        return true
     }
 
     fun retryMutation() {
@@ -165,8 +175,8 @@ internal class GameViewModel(
                 ensureSession(id)
                 update { it.copy(result = result) }
             }
-            update { it.copy(synchronized = true, revision = it.revision + 1) }
         }
+        update { it.copy(synchronized = failure == null, revision = it.revision + 1) }
         return failure?.message
     }
 

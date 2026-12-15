@@ -10,7 +10,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.*
 import androidx.navigation.toRoute
@@ -91,7 +94,6 @@ private fun GameNavigation(
         else -> StartGame
     }
     val data = game.repository
-    val canMutate by rememberUpdatedState(state.canMutate)
 
     Scaffold { padding ->
         Column(Modifier.padding(padding)) {
@@ -104,12 +106,15 @@ private fun GameNavigation(
                     "STALE_DAY" -> stringResource(R.string.game_stale_day)
                     "STALE_GAME_STATE" -> stringResource(R.string.game_stale_state)
                     "ASSET_BANKRUPT" -> stringResource(R.string.trade_bankrupt)
-                    "SIMULATION_INACTIVE" -> stringResource(R.string.trade_game_inactive)
+                    "SIMULATION_INACTIVE", "GAME_INACTIVE" -> stringResource(R.string.trade_game_inactive)
                     "MINIMUM_BUY_AMOUNT" -> stringResource(R.string.trade_minimum)
                     "ZERO_GROSS_AMOUNT" -> stringResource(R.string.trade_full_liquidation)
                     "INSUFFICIENT_CASH" -> stringResource(R.string.trade_insufficient_cash)
                     "INSUFFICIENT_HOLDINGS" -> stringResource(R.string.trade_insufficient_holdings)
-                    "IDEMPOTENCY_CONFLICT" -> stringResource(R.string.trade_request_conflict)
+                    "IDEMPOTENCY_CONFLICT", "REQUEST_ID_REUSED" -> stringResource(R.string.trade_request_conflict)
+                    "OFFER_UNAVAILABLE" -> stringResource(R.string.venture_unavailable)
+                    "INVESTMENT_LIMIT" -> stringResource(R.string.venture_limit)
+                    "INVALID_AMOUNT" -> stringResource(R.string.venture_invalid_amount)
                     "INVALID_QUANTITY", "UNSUPPORTED_PRECISION", "NUMERIC_OVERFLOW" ->
                         stringResource(R.string.trade_amount_invalid)
                     else -> it
@@ -118,7 +123,11 @@ private fun GameNavigation(
             }
             if (state.retryPending) {
                 TextButton(onClick = game::retryMutation, enabled = !state.busy) { Text(stringResource(R.string.game_retry_request)) }
-            } else if (!state.synchronized || state.error != null || entry?.destination?.hasRoute<Market>() == true || entry?.destination?.hasRoute<Asset>() == true) {
+            } else if (!state.synchronized || state.error != null || entry?.destination?.let {
+                    it.hasRoute<Market>() || it.hasRoute<Asset>() || it.hasRoute<Portfolio>() ||
+                        it.hasRoute<Ventures>() || it.hasRoute<Transactions>()
+                } == true
+            ) {
                 TextButton(onClick = game::refresh, enabled = !state.busy) { Text(stringResource(R.string.game_refresh)) }
             }
             NavHost(nav, startDestination = start, modifier = Modifier.weight(1f)) {
@@ -148,53 +157,31 @@ private fun GameNavigation(
                         SpecificAssetScreen(session, state, selected, entry.toRoute<Asset>().id, data, game::trade)
                     }
                 }
-                composable<Portfolio> {
-                    if (gameId != null) GameDataPage(
-                        state.revision,
-                        { data.portfolio(session, gameId) to data.portfolioHistory(session, gameId) },
-                    ) { (portfolio, history) ->
-                        Text("Portfolio", style = MaterialTheme.typography.headlineSmall)
-                        Text("Equity ${portfolio.equityUsd.toPlainString()} USD")
-                        Text("Cash ${portfolio.cashBalanceUsd.toPlainString()} USD")
-                        Text("Locked capital ${portfolio.lockedCapitalUsd.toPlainString()} USD")
-                        portfolio.holdings.forEach {
-                            Text("${it.ticker} · ${it.quantity.toPlainString()} · ${it.marketValueUsd.toPlainString()} USD")
+                composable<Portfolio> { entry ->
+                    if (gameId != null) {
+                        val model = remember(entry) {
+                            ViewModelProvider(entry, viewModelFactory {
+                                initializer { PortfolioViewModel(game, session, gameId) }
+                            })[PortfolioViewModel::class.java]
                         }
-                        TextButton(onClick = { nav.navigate(Transactions) }) { Text("Transactions") }
-                        if (history.points.isNotEmpty()) Text("Portfolio snapshots")
-                        history.points.asReversed().forEach { Text("Day ${it.gameDay} · ${it.equityUsd.toPlainString()} USD") }
+                        PortfolioScreen(model, state.revision, { nav.navigate(Asset(it)) }) {
+                            nav.navigate(Transactions)
+                        }
                     }
                 }
-                composable<Ventures> {
-                    if (gameId != null) GameDataPage(state.revision, { data.ventures(session, gameId) }) { ventures ->
-                        Text("Ventures", style = MaterialTheme.typography.headlineSmall)
-                        val offer = ventures.offer
-                        if (offer == null) Text("No open offer") else {
-                            Text("${offer.name} · ${offer.category} · through Day ${offer.lastInvestmentDay}")
-                            DecimalOrder("USD", canMutate, "Invest") { amount, _ -> game.invest(offer.offerId, amount) }
+                composable<Ventures> { entry ->
+                    if (gameId != null) {
+                        val model = remember(entry) {
+                            ViewModelProvider(entry, viewModelFactory {
+                                initializer { VenturesViewModel(game, session, gameId) }
+                            })[VenturesViewModel::class.java]
                         }
-                        ventures.active.forEach { Text("${it.name} · matures Day ${it.maturityDay}") }
-                        ventures.completed.forEach {
-                            Text("${it.investment.name} · ${it.outcome} · ${it.payoutUsd.toPlainString()} USD")
-                        }
+                        VenturesScreen(model, state)
                     }
                 }
                 composable<Transactions> {
-                    if (gameId != null) {
-                        var offset by remember(state.revision) { mutableIntStateOf(0) }
-                        key(offset) {
-                            GameDataPage(state.revision, { data.transactions(session, gameId, offset = offset) }) { page ->
-                                Text("Transactions", style = MaterialTheme.typography.headlineSmall)
-                                if (page.transactions.isEmpty()) Text("No transactions on this page")
-                                page.transactions.forEach {
-                                    Text("Day ${it.gameDay} · ${it.side} ${it.quantity.toPlainString()} ${it.ticker}")
-                                }
-                                if (offset > 0) TextButton(onClick = { offset -= page.limit }) { Text("Previous page") }
-                                if (page.transactions.size == page.limit) {
-                                    TextButton(onClick = { offset += page.limit }) { Text("Next page") }
-                                }
-                            }
-                        }
+                    if (gameId != null) TransactionsScreen(state.revision) { offset ->
+                        data.transactions(session, gameId, offset = offset)
                     }
                 }
                 composable<Milestones> {
@@ -226,6 +213,8 @@ private fun GameNavigation(
                                 Text("New game")
                             }
                             TextButton(onClick = { nav.navigate(Market) }) { Text(stringResource(R.string.game_market)) }
+                            TextButton(onClick = { nav.navigate(Portfolio) }) { Text(stringResource(R.string.game_portfolio)) }
+                            TextButton(onClick = { nav.navigate(Ventures) }) { Text(stringResource(R.string.game_ventures)) }
                             TextButton(onClick = { nav.navigate(Profile) }) { Text("Profile") }
                         }
                     }

@@ -83,6 +83,31 @@ The API provides neither a latest archived-run lookup nor a daily report
 lookup by day, so after process death the app can only restore an active
 run through the current API.
 
+## Portfolio, transactions and ventures
+
+Portfolio shows the current equity, its cash, stock and locked-capital
+components, total return, and realized and unrealized stock P&L. Holdings
+link to Asset Details. Bankrupt shares keep their quantity and show zero
+market value. The equity chart uses stored closing snapshots and includes
+the Day 0 opening point when available. Stock transaction pages keep
+server ordering and display the execution day, price, quantity, commission,
+net cash paid or received, and realized P&L for sales.
+
+Ventures uses the offer and category terms returned by the server. It
+shows category unlock days, offer expiry and the last eligible investment
+day when it differs from expiry. The investment dialog accepts $100–$3,000
+up to available cash and previews each possible payout and profit or loss
+with the server's cent rounding. Each confirmed investment locks its
+principal until maturity. The server supplies the resolved outcome and
+payout. Investments still open at early defeat are shown as unsettled.
+
+Portfolio and Ventures reload when shared game state refreshes. An
+unconfirmed investment can be retried through the shared request action,
+which reuses the original ID, amount, offer and expected day. A server
+stale-day rejection refreshes the screens and requires a new confirmation.
+Confirmed venture achievements enter the shared progression queue. Game
+Result links to the archived portfolio and venture history.
+
 ## Verification
 
 Run `.\gradlew.bat :app:compileDebugKotlin :app:testDebugUnitTest --console=plain`

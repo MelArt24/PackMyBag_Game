@@ -64,10 +64,10 @@ class ProgressionViewModelTest {
                 earned.iconKey, earned.unlockedColor, earned.unlockedAt.toString(),
             )), 1, 1, 1, 1,
         )
-        model.recordTradeAward("previous-session", award)
+        model.recordOperationAward("previous-session", award)
         assertTrue(state.queue.isEmpty())
-        model.recordTradeAward("first", award)
-        model.recordTradeAward("first", award)
+        model.recordOperationAward("first", award)
+        model.recordOperationAward("first", award)
         model.refresh("first")
         assertEquals(listOf(ProgressionBanner.Unlock(earned)), state.queue)
         assertEquals(listOf(earned), state.catalog)
