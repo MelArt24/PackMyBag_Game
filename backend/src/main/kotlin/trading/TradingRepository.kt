@@ -1,6 +1,11 @@
 package com.am24.trading
 
 import com.am24.simulation.lockSimulation
+import com.am24.simulation.evaluateGameResult
+import com.am24.simulation.finishGame
+import com.am24.game.config.GameConfig
+import com.am24.portfolio.calculatePortfolio
+import com.am24.portfolio.readPortfolio
 import kotlinx.coroutines.ensureActive
 import java.math.BigDecimal
 import java.sql.Connection
@@ -41,6 +46,13 @@ internal data class TradeHolding(val quantity: BigDecimal, val averageCostUsd: B
 
 internal class TradingTransaction(private val connection: Connection) {
     fun lockSimulation(id: UUID) = connection.lockSimulation(id)
+
+    fun checkEarlyDefeat(owner: UUID, game: UUID, day: Int, cash: BigDecimal) {
+        if (cash > GameConfig.earlyDefeatMaximumUsd) return
+        val equity = calculatePortfolio(checkNotNull(connection.readPortfolio(owner, game))).equityUsd
+        val status = evaluateGameResult(day, equity, dayResolved = false) ?: return
+        connection.finishGame(game, status, equity)
+    }
 
     fun findTradeAsset(simulationId: UUID, assetId: UUID): TradeAsset? {
         val sql = "SELECT price_usd, status FROM game_asset_states WHERE simulation_id = ? AND asset_id = ?"

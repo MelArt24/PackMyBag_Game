@@ -18,4 +18,4 @@ internal fun calculatePortfolio(state: PortfolioState): Portfolio {
     return Portfolio(state, value, cost, value - cost, equity, pnl, percentage(pnl, state.initialCashUsd), holdings)
 }
 
-private fun percentage(pnl: BigDecimal, basis: BigDecimal) = pnl.movePointRight(2).divide(basis, 2, HALF_UP)
+internal fun percentage(pnl: BigDecimal, basis: BigDecimal) = pnl.movePointRight(2).divide(basis, 2, HALF_UP)

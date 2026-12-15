@@ -25,7 +25,8 @@ use the simulator model.
 | POST | [`/auth/logout`](#44-logout) | Bearer access token | Implemented |
 | GET | [`/games/active`](#52-get-active-game) | Bearer access token | Implemented |
 | POST | [`/games`](#53-create-game) | Bearer access token | Implemented |
-| POST | [`/games/{gameId}/next-day`](#61-next-day) | Bearer access token | Implemented through Day 59 |
+| POST | [`/games/{gameId}/next-day`](#61-next-day) | Bearer access token | Implemented |
+| GET | [`/games/{gameId}/result`](#64-game-result) | Bearer access token | Implemented |
 | GET | [`/games/{gameId}/ventures`](#16-startup-investments) | Bearer access token | Implemented |
 | POST | [`/games/{gameId}/ventures/invest`](#16-startup-investments) | Bearer access token | Implemented |
 | GET | [`/games/{gameId}/market`](#62-market) | Bearer access token | Implemented |
@@ -324,7 +325,6 @@ Use a new ID for each new day. Conflicts return 409 with an `error` string.
 | REQUEST_ID_REUSED | The same game and request ID were used for a different day. |
 | GAME_INACTIVE | The run already ended. |
 | STALE_DAY | The expected day differs from the current day. |
-| RESOLUTION_PENDING | Day 59 can advance to Day 60. Completing Day 60 is blocked until Game Resolution ships. Day 61 never exists. |
 
 New reports include closing `equityUsd` and signed `equityChangeUsd` in USD
 with two decimal places. The change compares the completed day with the
@@ -355,7 +355,9 @@ No future events, random seeds or hidden trends are returned.
 The optional `startupOutcomes` array contains one completed investment
 per maturity on completedDay, using the shape in [section 16](#16-startup-investments).
 Missing means empty, including for older reports. Payouts are already in
-closing equity. Progression and game results remain pending.
+closing equity. When the day ends the run, the report includes a gameResult
+object matching the result endpoint, and currentDay equals completedDay.
+Earlier reports and active runs may omit gameResult or return null.
 
 ### 6.2 Market
 
@@ -385,6 +387,36 @@ Missing assets return 404 with `HISTORY_NOT_FOUND`.
 ```json
 [{"day":0,"priceUsd":"100.00"},{"day":1,"priceUsd":"101.00"}]
 ```
+
+### 6.4 Game result
+
+GET /games/{gameId}/result returns 200 for a completed run owned by the
+authenticated user. Responses use Cache-Control: no-store.
+
+~~~json
+{
+  "status": "WON",
+  "initialCapitalUsd": "10000.00",
+  "finalEquityUsd": "20000.00",
+  "targetEquityUsd": "20000.00",
+  "totalPnlUsd": "10000.00",
+  "returnPercent": "100.00",
+  "completedDays": 60,
+  "tradeCount": 24,
+  "completionXp": 0
+}
+~~~
+
+Status is WON or LOST. USD values and the signed return percentage are
+decimal strings with two fractional digits. Total P&L is final equity
+minus initial capital. Return is 100 times total P&L divided by initial
+capital. Completed days count saved day resolutions. A trade that triggers
+defeat counts toward tradeCount and the open day remains incomplete.
+Completion XP is zero pending progression integration.
+
+Malformed UUIDs return 400 INVALID_REQUEST. Authentication failures return
+401. Missing and foreign games return 404 GAME_NOT_FOUND. An owned active
+game returns 409 GAME_ACTIVE.
 
 ## 7. Error Handling
 
@@ -739,4 +771,5 @@ Game errors use `{"error":"CODE"}`.
 | 409 | REQUEST_ID_REUSED, GAME_INACTIVE, STALE_DAY, OFFER_UNAVAILABLE (including used, foreign or too late) |
 | 422 | INSUFFICIENT_CASH, INVESTMENT_LIMIT |
 
-Day 60 maturities are valid but remain locked until Day 60 closure ships.
+Day 60 maturities settle before the final equity check. Investments due
+after early defeat remain in the archive with their existing state.

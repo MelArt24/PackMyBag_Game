@@ -49,6 +49,9 @@ internal fun Route.marketRoutes(repository: MarketRepository) {
                 repository.next(owner, game, body.clientRequestId.asId(), body.expectedDay)
             }
         }
+        get("/games/{gameId}/result") {
+            call.marketResponse { owner, game -> repository.result(owner, game) }
+        }
         get("/games/{gameId}/market") {
             call.marketResponse { owner, game -> repository.quotes(owner, game) }
         }

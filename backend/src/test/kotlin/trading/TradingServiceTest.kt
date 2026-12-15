@@ -258,6 +258,17 @@ class TradingServiceTest {
         assertEquals(listOf("rollback", "close"), fixture.jdbc.events.takeLast(2))
     }
 
+    @Test
+    fun `trade fees can finish the game at the exact defeat threshold`() {
+        val fixture = Fixture(cash = "100.06")
+        fixture.execute()
+        val completion = fixture.jdbc.parameters("UPDATE simulation_runs SET status")
+        assertEquals("LOST", completion[1])
+        assertEquals(BigDecimal("100.00"), completion[2])
+        assertTrue(fixture.jdbc.sql.any { it.startsWith("UPDATE holdings") })
+        assertEquals(listOf("commit", "close"), fixture.jdbc.events.takeLast(2))
+    }
+
     private class Fixture(
         val now: Instant = Instant.parse("2026-11-27T15:00:00Z"),
         cash: String = "500.00",
@@ -285,6 +296,15 @@ class TradingServiceTest {
                     "market_trend_rate" to BigDecimal("0.01"), "market_trend_days_left" to 5,
                     "cash_balance_usd" to BigDecimal(cash),
                 ) else null
+                sql.startsWith("SELECT r.id, r.initial_cash_usd") -> mapOf(
+                    "id" to command.simulationId, "initial_cash_usd" to BigDecimal("10000.00"),
+                    "cash_balance_usd" to BigDecimal("75.00"), "current_day" to day,
+                    "locked" to BigDecimal("0.00"), "realized" to BigDecimal.ZERO,
+                    "asset_id" to command.assetId, "quantity" to BigDecimal("0.125000"),
+                    "average_cost_usd" to BigDecimal("200.48"), "ticker" to "ABC",
+                    "name" to "Example", "price_usd" to BigDecimal(requireNotNull(price)),
+                    "status" to status,
+                )
                 "FROM transactions WHERE" in sql -> if (previousExecution) executionRow(mapOf(
                     1 to command.simulationId, 2 to command.assetId, 3 to command.clientRequestId, 4 to side.name,
                     5 to BigDecimal("0.125000"), 6 to BigDecimal("200.00"),

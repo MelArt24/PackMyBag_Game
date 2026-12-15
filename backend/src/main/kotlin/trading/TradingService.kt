@@ -49,7 +49,9 @@ internal class TradingService(
             } else {
                 saveHolding(command, calculation, executedAt)
             }
-            TradeExecution(insertExecution(command, calculation.amounts, executedAt), replayed = false)
+            val trade = insertExecution(command, calculation.amounts, executedAt)
+            checkEarlyDefeat(userId, command.simulationId, simulation.day, calculation.cashBalanceUsd)
+            TradeExecution(trade, replayed = false)
         }
     private fun fail(failure: TradeFailure): Nothing = throw TradeValidationException(failure)
 }

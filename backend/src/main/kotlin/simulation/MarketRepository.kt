@@ -14,6 +14,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.math.RoundingMode
+import java.math.BigDecimal
 import java.sql.Connection
 import java.util.UUID
 import javax.sql.DataSource
@@ -47,6 +48,10 @@ internal suspend fun <T> DataSource.gameTransaction(action: (Connection) -> T) =
 internal class MarketRepository(private val pool: DataSource) {
     suspend fun next(owner: UUID, game: UUID, request: UUID, day: Int) =
         pool.gameTransaction { db -> JdbcDay(db, game).advance(owner, game, request, day) }
+
+    suspend fun result(owner: UUID, game: UUID) = withContext(Dispatchers.IO) {
+        pool.connection.use { it.readGameResult(owner, game) }
+    }
 
     suspend fun quotes(owner: UUID, game: UUID) = withContext(Dispatchers.IO) {
         pool.connection.use { db ->
@@ -187,22 +192,33 @@ private class JdbcDay(private val db: Connection, private val game: UUID) : DayT
             check(sql.executeUpdate() == ids.size)
         }
         db.prepareStatement("""
-            UPDATE simulation_runs SET current_day = ?, market_trend = ?, market_trend_rate = ?,
+            UPDATE simulation_runs SET market_trend = ?, market_trend_rate = ?,
                 market_trend_days_left = ?, cash_balance_usd = ? WHERE id = ? AND current_day = ?
         """.trimIndent()).use { sql ->
-            sql.setInt(1, day + 1)
-            sql.setString(2, state.global.direction.name)
-            sql.setBigDecimal(3, state.global.trend.rate)
-            sql.setInt(4, state.global.trend.days)
-            sql.setBigDecimal(5, cash)
-            sql.setObject(6, game)
-            sql.setInt(7, day)
+            sql.setString(1, state.global.direction.name)
+            sql.setBigDecimal(2, state.global.trend.rate)
+            sql.setInt(3, state.global.trend.days)
+            sql.setBigDecimal(4, cash)
+            sql.setObject(5, game)
+            sql.setInt(6, day)
             check(sql.executeUpdate() == 1)
         }
         return db.capturePortfolio(run.userId, game, day)
     }
 
+    override fun finish(run: LockedSimulation, status: FinalStatus, equity: BigDecimal): GameResult {
+        db.finishGame(game, status, equity)
+        return db.readGameResult(run.userId, game, pendingDailyReport = true)
+    }
+
     override fun save(report: DailyReport) {
+        if (report.gameResult == null) {
+            db.prepareStatement("UPDATE simulation_runs SET current_day = ? WHERE id = ?").use { sql ->
+                sql.setInt(1, report.currentDay)
+                sql.setObject(2, game)
+                check(sql.executeUpdate() == 1)
+            }
+        }
         db.prepareStatement("""
             INSERT INTO game_daily_reports (simulation_id, completed_day, client_request_id, report_data)
             VALUES (?, ?, ?, ?::jsonb)

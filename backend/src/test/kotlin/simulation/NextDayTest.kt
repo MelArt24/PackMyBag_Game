@@ -22,6 +22,7 @@ class NextDayTest {
     private val trend = Trend(BigDecimal("0.01"), 2)
     private var run = LockedSimulation(owner, true, BigDecimal("10.00"), 12, 23L, GlobalTrend(MarketTrend.BULL, trend))
     private var state = MarketState(run.global, mapOf("ABC" to AssetState(BigDecimal.TEN, RiskLevel.LOW, trend, Sector.TECHNOLOGY)))
+    private var equity = BigDecimal("101.00")
     private var saved: DailyReport? = null
     private val closes = mutableListOf<DayClose>()
     private val ledger = mutableListOf<Offer>()
@@ -42,7 +43,12 @@ class NextDayTest {
         override fun closeMarket(close: DayClose, run: LockedSimulation): ClosingEquity {
             closes.add(close)
             state = close.market
-            return ClosingEquity(BigDecimal("99.00"), BigDecimal("-1.00"))
+            return ClosingEquity(equity, BigDecimal("-1.00"))
+        }
+        override fun finish(run: LockedSimulation, status: FinalStatus, equity: BigDecimal): GameResult {
+            this@NextDayTest.run = run.copy(active = false)
+            return GameResult(status.name, "10000.00", equity.toPlainString(), "20000.00",
+                (equity - BigDecimal("10000.00")).toPlainString(), "0.00", run.day, 0, 0)
         }
         override fun save(report: DailyReport) {
             run = run.copy(day = report.currentDay)
@@ -91,7 +97,7 @@ class NextDayTest {
         val report = tx.advance(owner, game, key, 12)
         assertEquals(expected, state)
         assertEquals(13, run.day)
-        assertEquals("99.00", report.equityUsd)
+        assertEquals("101.00", report.equityUsd)
         assertEquals("-1.00", report.equityChangeUsd)
         assertEquals("BEGINNER", report.completedDifficulty)
         assertEquals("INVESTOR", report.currentDifficulty)
@@ -172,10 +178,45 @@ class NextDayTest {
         assertEquals(dead, state.assets.getValue("ABC"))
     }
 
-    @Test fun lastPlayableTransitionStopsAtSixty() {
+    @Test fun daySixtyFinishesAndReplaysWithoutEnteringDaySixtyOne() {
         run = run.copy(day = 59)
-        assertEquals(60, tx.advance(owner, game, key, 59).currentDay)
-        reject("RESOLUTION_PENDING", 60, request = UUID.randomUUID())
-        assertEquals(60, tx.advance(owner, game, key, 59).currentDay)
+        equity = BigDecimal("20000.00")
+        val penultimate = tx.advance(owner, game, key, 59)
+        assertEquals(60, penultimate.currentDay)
+        assertNull(penultimate.gameResult)
+        val finalKey = UUID.randomUUID()
+        val final = tx.advance(owner, game, finalKey, 60)
+        assertEquals(60, final.currentDay)
+        assertEquals(60, final.completedDay)
+        assertEquals("WON", final.gameResult?.status)
+        reject("GAME_INACTIVE", 60, request = UUID.randomUUID())
+        assertEquals(final, tx.advance(owner, game, finalKey, 60))
+        assertEquals(2, closes.size)
+    }
+
+    @Test fun earlyDefeatKeepsCurrentDayAndOutstandingInvestment() {
+        equity = BigDecimal("100.00")
+        val id = UUID.randomUUID()
+        val investment = Investment(UUID.randomUUID(), Order(UUID.randomUUID(), id, 10, equity), 14)
+        ledger.add(Offer(id, StartupTemplate.CLOUD_NEST, 10, 12, investment))
+        val report = tx.advance(owner, game, key, 12)
+        assertEquals(12, report.currentDay)
+        assertEquals("LOST", report.gameResult?.status)
+        assertEquals(listOf(investment), ledger.map { it.investment })
+        reject("GAME_INACTIVE", 12, request = UUID.randomUUID())
+        assertEquals(report, tx.advance(owner, game, key, 12))
+        assertEquals(1, closes.size)
+    }
+
+    @Test fun resultThresholdsDependOnWhetherDaySixtyWasResolved() {
+        fun evaluate(day: Int, amount: String, resolved: Boolean = true) =
+            evaluateGameResult(day, BigDecimal(amount), resolved)
+        assertEquals(FinalStatus.WON, evaluate(60, "20000.00"))
+        assertEquals(FinalStatus.LOST, evaluate(60, "19999.99"))
+        assertEquals(FinalStatus.LOST, evaluate(59, "100.00"))
+        assertEquals(FinalStatus.LOST, evaluate(60, "99.99", false))
+        assertNull(evaluate(59, "100.01"))
+        assertNull(evaluate(59, "20000.00"))
+        assertNull(evaluate(60, "20000.00", false))
     }
 }

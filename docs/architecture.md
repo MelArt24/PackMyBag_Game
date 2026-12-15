@@ -61,9 +61,9 @@ passes a separate ticker and bypasses price calculation for that asset.
 MarketRepository runs JDBC on the IO dispatcher. Under READ COMMITTED,
 the shared simulation row lock serializes writers. After checking ownership,
 advance replays a matching report or rejects a reused key before checking
-status and day. It saves the event, cash, closing trends, prices, history, the next day,
-the closing portfolio snapshot and the complete basic report atomically. Day 60 stays active until Game
-Resolution is available. Each market read uses one owner-filtered query
+status and day. It saves the event, cash, closing trends, prices, history,
+portfolio snapshot and report atomically with either the next day or the
+final result. Each market read uses one owner-filtered query
 and exposes only public fields. See [API contracts](api.md#6-basic-next-day-and-market).
 
 Each local SplittableRandom uses the first eight SHA-256 bytes as a
@@ -186,12 +186,21 @@ ticker slot. This keeps outcomes independent of UUID generation, market
 events and row order. A guarded ACTIVE update records the outcome and
 gross HALF_UP payout. Cash, released principal, new offers, snapshot and
 public report commit together. Replay reads the saved report before any
-draw or write. Day 60 closure is pending Game Resolution.
+draw or write. Day 60 maturities settle before the final valuation.
 
 ### Concurrent actions and retries
 
-The planned full Next Day transition commits in one PostgreSQL transaction.
-This includes market changes, events, payouts, portfolio valuation,
-progression and the new day or final result. A retry returns the recorded
-outcome without advancing again, rerolling results or duplicating payouts
-or XP. The extended report contract remains open.
+Game result evaluation uses the same portfolio equity for trades and day
+resolution. On Day 60, closing equity of at least $20,000 wins. A lower
+closing equity loses. Equity at or below $100 also loses during an open
+day or at an earlier close. Trading evaluates after writing cash, holdings
+and the execution under the shared run lock. A startup commitment transfers
+cash to locked principal with zero equity change.
+
+Completion freezes holdings and records status, equity and the completion
+timestamp in the triggering transaction. The run stops on its current day,
+releases the active-run slot, and retains its ledgers and pending investments.
+Next Day stores the final result in the replayable report. The result endpoint
+reads the archived outcome and counts recorded days and trades in one
+owner-filtered query. Completion XP is stored as zero pending progression
+integration.

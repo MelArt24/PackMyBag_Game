@@ -151,7 +151,21 @@ class SimulationDatabaseTest {
             assertEquals(quote.changeUsd, (quote.priceUsd.toBigDecimal() - points[1].priceUsd.toBigDecimal()).toPlainString())
             pool.execute("UPDATE simulation_runs SET current_day = 59")
             assertEquals(HttpStatusCode.OK, next(UUID.randomUUID(), 59).status)
+            assertEquals(HttpStatusCode.Conflict, client.get("$path/result") { bearerAuth(token) }.status)
+            val finalKey = UUID.randomUUID()
+            val finalResponse = next(finalKey, 60)
+            assertEquals(HttpStatusCode.OK, finalResponse.status)
+            val finalBody = finalResponse.bodyAsText()
+            val finalReport = Json.decodeFromString<DailyReport>(finalBody)
+            assertEquals("LOST", finalReport.gameResult?.status)
+            assertEquals(60, finalReport.completedDay)
+            assertEquals(60, finalReport.currentDay)
+            assertEquals(finalBody, next(finalKey, 60).bodyAsText())
             assertEquals(HttpStatusCode.Conflict, next(UUID.randomUUID(), 60).status)
+            assertEquals(HttpStatusCode.NotFound, client.get("$path/result") { bearerAuth(other) }.status)
+            val resultResponse = client.get("$path/result") { bearerAuth(token) }
+            assertEquals(HttpStatusCode.OK, resultResponse.status)
+            assertEquals(finalReport.gameResult, Json.decodeFromString<GameResult>(resultResponse.bodyAsText()))
             assertEquals("60", pool.read("SELECT current_day FROM simulation_runs"))
         }
     }

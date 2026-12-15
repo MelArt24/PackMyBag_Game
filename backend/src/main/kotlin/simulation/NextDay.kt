@@ -2,7 +2,6 @@ package com.am24.simulation
 
 import com.am24.game.config.DifficultyConfig
 import com.am24.game.config.EventTemplate
-import com.am24.game.config.GameConfig
 import com.am24.game.events.GameEvent
 import com.am24.game.events.RandomEventEngine
 import com.am24.game.market.MarketSimulationEngine
@@ -27,6 +26,7 @@ internal data class DailyReport(
     val difficultyChanged: Boolean? = null,
     val event: EventReport? = null,
     val startupOutcomes: List<CompletedInvestment> = emptyList(),
+    val gameResult: GameResult? = null,
 )
 
 @Serializable
@@ -48,6 +48,7 @@ internal interface DayTransaction {
     fun report(request: UUID): DailyReport?
     fun market(run: LockedSimulation): MarketState
     fun closeMarket(close: DayClose, run: LockedSimulation): ClosingEquity
+    fun finish(run: LockedSimulation, status: FinalStatus, equity: BigDecimal): GameResult
     fun save(report: DailyReport)
 }
 
@@ -59,7 +60,6 @@ internal fun DayTransaction.advance(owner: UUID, game: UUID, request: UUID, expe
     }
     if (!run.active) throw GameError("GAME_INACTIVE")
     if (run.day != expectedDay) throw GameError("STALE_DAY")
-    if (run.day >= GameConfig.DURATION_DAYS) throw GameError("RESOLUTION_PENDING")
 
     val current = market(run)
     val event = RandomEventEngine.generate(run.seed, run.day, current, run.cashBalanceUsd)
@@ -75,21 +75,25 @@ internal fun DayTransaction.advance(owner: UUID, game: UUID, request: UUID, expe
         cash += requireNotNull(resolved.result).payout
         resolved.completed(offer.template)
     }
-    val entering = run.day + 1
-    nextTemplate(run.seed, entering, offers.lastOrNull()?.template)?.let { template ->
-        check(offers.none { entering in it.from..it.until })
-        ventures.publish(template, entering)
-    }
     val equity = closeMarket(DayClose(closing, cash, event), run)
+    val finalStatus = evaluateGameResult(run.day, equity.value, dayResolved = true)
+    val gameResult = finalStatus?.let { finish(run, it, equity.value) }
+    val entering = if (gameResult == null) run.day + 1 else run.day
+    if (gameResult == null) {
+        nextTemplate(run.seed, entering, offers.lastOrNull()?.template)?.let { template ->
+            check(offers.none { entering in it.from..it.until })
+            ventures.publish(template, entering)
+        }
+    }
     val completed = DifficultyConfig.forDay(run.day)
-    val next = DifficultyConfig.forDay(run.day + 1)
+    val next = DifficultyConfig.forDay(entering)
     val result = DailyReport(
-        game.toString(), request.toString(), run.day, run.day + 1, completed.name,
+        game.toString(), request.toString(), run.day, entering, completed.name,
         closing.global.direction.name, equity.value.toPlainString(), equity.change?.toPlainString(),
         next.name, completed != next,
         event?.let { EventReport(it.type.name, it.ticker, it.sector?.name,
             it.effectRate?.toPlainString(), it.cashLossUsd?.toPlainString()) },
-        outcomes,
+        outcomes, gameResult,
     )
     save(result)
     return result
